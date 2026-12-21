@@ -1,5 +1,5 @@
 import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { ApiBearerAuth, ApiBody, ApiExtraModels, getSchemaPath, ApiAcceptedResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
+import { ApiBearerAuth, ApiHeader, ApiQuery, ApiBody, ApiExtraModels, getSchemaPath, ApiAcceptedResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
 import { ImageInput, JobReceipt, SpeechInput } from './generation.dto';
@@ -20,16 +20,16 @@ import { GalleryUpdate, PromptInput, RetryInput, QueueOrder, PreferencesInput, U
 class GenerationController {
   constructor(private readonly generation:GenerationService,private readonly studio:StudioService,private readonly media:MediaService,private readonly preferences:PreferencesService) {}
   @Get('models') @ApiOperation({summary:'List enabled model capabilities'}) catalog(){return models();}
-  @Post('image/:model') @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
+  @Post('image/:model') @ApiHeader({name:'idempotency-key',required:false,description:'Optional request deduplication key'}) @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
   async submit(@Req() req:LabRequest,@Param('model') model:string,@Body() body:ImageInput,@Headers('idempotency-key') key?:string){
     for(const id of body.referenceIds??[])await this.preferences.assertAsset(req,id);return this.generation.submit(req.principal!.id,req.auditId,model,body,key);
   }
-  @Post('audio/:model') @ApiBody({schema:{oneOf:[{$ref:getSchemaPath(SpeechInput)},{$ref:getSchemaPath(MediaInput)}]}}) @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
+  @Post('audio/:model') @ApiHeader({name:'idempotency-key',required:false,description:'Optional request deduplication key'}) @ApiBody({schema:{oneOf:[{$ref:getSchemaPath(SpeechInput)},{$ref:getSchemaPath(MediaInput)}]}}) @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
   async speech(@Req() req:LabRequest,@Param('model') model:string,@Body() body:unknown,@Headers('idempotency-key') key?:string){
     if(model==='macos-speech'){const dto=plainToInstance(SpeechInput,body);if(!dto||typeof dto!=='object'||Array.isArray(dto)||validateSync(dto,{whitelist:true,forbidNonWhitelisted:true,forbidUnknownValues:true}).length)throw new BadRequestException('Invalid speech input');return this.generation.submitSpeech(req.principal!.id,req.auditId,model,dto,key);}
     const dto=plainToInstance(MediaInput,body);if(!dto||typeof dto!=='object'||Array.isArray(dto)||validateSync(dto,{whitelist:true,forbidNonWhitelisted:true,forbidUnknownValues:true}).length)throw new BadRequestException('Invalid media input');if(dto.sourceId)await this.preferences.assertAsset(req,dto.sourceId);if(dto.soundtrackId)await this.preferences.assertAsset(req,dto.soundtrackId);return this.generation.submitMedia(req.principal!.id,req.auditId,'audio',model,dto,key);
   }
-  @Post('video/:model') @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
+  @Post('video/:model') @ApiHeader({name:'idempotency-key',required:false,description:'Optional request deduplication key'}) @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
   async video(@Req() req:LabRequest,@Param('model') model:string,@Body() body:MediaInput,@Headers('idempotency-key') key?:string){if(body.sourceId)await this.preferences.assertAsset(req,body.sourceId);if(body.soundtrackId)await this.preferences.assertAsset(req,body.soundtrackId);return this.generation.submitMedia(req.principal!.id,req.auditId,'video',model,body,key);}
   @Get('assets') async assets(@Req() req:LabRequest){return this.media.list(req.principal!.id,await this.preferences.unlocked(req));}
   @Post('assets') asset(@Req() req:LabRequest,@Body() body:AssetInput){return this.media.upload(req.principal!.id,body);}
@@ -57,14 +57,14 @@ class GenerationController {
   @Delete('gallery/:id') removeGallery(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.removeGallery(req.principal!.id,id);}
   @Post('jobs/reorder') @HttpCode(200) reorder(@Req() req:LabRequest,@Body() body:QueueOrder){return this.studio.reorder(req.principal!.id,body);}
   @Post('jobs/:id/cancel') @HttpCode(200) cancel(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.cancel(req.principal!.id,id);}
-  @Post('jobs/:id/retry') @HttpCode(202) async retry(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:RetryInput,@Headers('idempotency-key') key?:string){await this.preferences.assertJob(req,id,true);return this.studio.retry(req.principal!.id,req.auditId,id,body,key);}
+  @Post('jobs/:id/retry') @ApiHeader({name:'idempotency-key',required:false,description:'Optional request deduplication key'}) @HttpCode(202) async retry(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:RetryInput,@Headers('idempotency-key') key?:string){await this.preferences.assertJob(req,id,true);return this.studio.retry(req.principal!.id,req.auditId,id,body,key);}
   @Post('jobs/:id/dismiss') @HttpCode(200) dismiss(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.dismiss(req.principal!.id,id);}
   @Get('prompts') prompts(@Req() req:LabRequest){return this.studio.prompts(req.principal!.id);}
   @Post('prompts') savePrompt(@Req() req:LabRequest,@Body() body:PromptInput){return this.studio.savePrompt(req.principal!.id,body);}
   @Patch('prompts/:id') updatePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:PromptInput){return this.studio.updatePrompt(req.principal!.id,id,body);}
   @Delete('prompts/:id') deletePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.deletePrompt(req.principal!.id,id);}
   @Get('statistics') statistics(@Req() req:LabRequest){return this.studio.statistics(req.principal!.id);}
-  @Get('jobs/:id/output') async output(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Query('download') download:string,@Res() reply:FastifyReply){
+  @Get('jobs/:id/output') @ApiQuery({name:'download',required:false,type:String,description:'Set to 1 to download the output as an attachment'}) async output(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Query('download') download:string,@Res() reply:FastifyReply){
     await this.preferences.assertJob(req,id);const output=await this.generation.output(req.principal!.id,id);
     if(download==='1'){await this.generation.countDownload(req.principal!.id,id);reply.header('Content-Disposition','attachment; filename="'+id+'.'+(output.type==='image/png'?'png':output.type==='audio/wav'?'wav':output.type==='video/mp4'?'mp4':'json')+'"');}
     return reply.type(output.type).header('X-Content-Type-Options','nosniff').send(output.bytes);

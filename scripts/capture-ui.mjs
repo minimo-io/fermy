@@ -52,6 +52,6 @@ try{
  await click('[data-workspace="prompts"]');await cap('12-studio-prompts');
  await click('[data-workspace="tools"]');await cap('13-studio-tools');
  await click('[data-workspace="settings"]');await cap('14-studio-settings');
- await viewport(390,844,true);await go('/docs','.docs-operation');await cap('15-docs-mobile');
+ await viewport(390,844,true);await go('/docs','.docs-operation');await cap('15-docs-mobile');await click('#docs-mobile-toggle');if(!await evaluate('document.querySelector("#docs-mobile-toggle").getAttribute("aria-expanded")==="true"'))throw Error('Mobile navigation did not open');await cap('16-docs-mobile-navigation');
  if(errors.length)throw Error('Browser exceptions: '+errors.join(', '));
 }finally{ws?.close();chrome?.kill();await app.close();await sleep(300);rmSync(profile,{recursive:true,force:true});}

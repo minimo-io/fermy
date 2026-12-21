@@ -26,7 +26,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
   };
   try{
     const docs=await send('GET','/docs');assert.equal(docs.statusCode,200);assert.match(docs.body,/docs-app/);assert.match(docs.body,/docs\/swagger/);
-    const openapi=await send('GET','/docs/openapi.json');assert.equal(openapi.statusCode,200);assert.ok(openapi.json().paths['/v1/generation/image/{model}'].post);assert.ok(openapi.json().paths['/v1/decision/is-spam'].post);
+    const openapi=await send('GET','/docs/openapi.json');assert.equal(openapi.statusCode,200);assert.ok(openapi.json().paths['/v1/generation/image/{model}'].post);assert.equal(openapi.json().paths['/v1/generation/image/{model}'].post.parameters.find((p:{name:string})=>p.name==='idempotency-key').required,false);assert.ok(openapi.json().paths['/v1/decision/is-spam'].post);
     assert.equal((await send('GET','/docs/swagger')).statusCode,200);
     assert.equal((await send('GET','/studio')).statusCode,303);
     const a=await signup(),b=await signup();
