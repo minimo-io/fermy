@@ -6,12 +6,17 @@ import json
 import os
 import secrets
 import threading
+import platform
+import re
+import subprocess
+import tempfile
+from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 TOKEN = os.environ["INFERENCE_WORKER_TOKEN"]
 if len(TOKEN) < 32:
     raise RuntimeError("Worker token must have at least 32 characters")
-MODEL_PATH = os.environ["FLUX2_MODEL_PATH"]  # approved local FLUX.2 Klein snapshot
+MODEL_PATH = os.environ.get("FLUX2_MODEL_PATH")  # approved local FLUX.2 Klein snapshot
 LOCK = threading.Lock()
 PIPELINE = None
 
@@ -34,12 +39,46 @@ def validate(body):
     return data
 
 
+def validate_speech(body):
+    data = body.get("input")
+    if not isinstance(data, dict) or set(data) != {"text", "voice", "speedPercent"}:
+        raise ValueError("Invalid speech input")
+    if not isinstance(data["text"], str) or not 1 <= len(data["text"].strip()) <= 1000:
+        raise ValueError("Invalid text")
+    if not isinstance(data["voice"], str) or not re.fullmatch(r"[A-Za-z][A-Za-z0-9 _()-]{0,59}", data["voice"]):
+        raise ValueError("Invalid voice")
+    if type(data["speedPercent"]) is not int or not 50 <= data["speedPercent"] <= 200:
+        raise ValueError("Invalid speed")
+    return data
+
+
+def infer_speech(data):
+    # Port of upstream scripts/media_worker.py macOS Speech workflow.
+    if platform.system() != "Darwin" or os.environ.get("ENABLE_MACOS_SPEECH") != "true":
+        raise RuntimeError("macOS speech disabled")
+    with tempfile.TemporaryDirectory(prefix="fermy-speech-") as tmp:
+        work = Path(tmp)
+        text, raw, output = work / "script.txt", work / "speech.aiff", work / "output.wav"
+        text.write_text(data["text"], encoding="utf-8")
+        subprocess.run(["/usr/bin/say", "-v", data["voice"], "-r",
+                        str(round(175 * data["speedPercent"] / 100)), "-f", str(text), "-o", str(raw)],
+                       check=True, timeout=90, capture_output=True)
+        subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-y", "-i", str(raw),
+                        "-t", "180", "-ac", "1", "-ar", "16000", "-c:a", "pcm_s16le", str(output)],
+                       check=True, timeout=30, capture_output=True)
+        if output.stat().st_size > 6 * 1024 * 1024:
+            raise RuntimeError("Audio too large")
+        return {"wav_base64": base64.b64encode(output.read_bytes()).decode("ascii")}
+
+
 def infer(data):
     global PIPELINE
     import torch
     from diffusers import Flux2KleinPipeline
 
     if PIPELINE is None:
+        if not MODEL_PATH:
+            raise RuntimeError("Image checkpoint not configured")
         if not torch.cuda.is_available():
             raise RuntimeError("This provider requires CUDA")
         PIPELINE = Flux2KleinPipeline.from_pretrained(
@@ -80,13 +119,15 @@ class Handler(BaseHTTPRequestHandler):
             size = int(self.headers.get("Content-Length", "0"))
             if not 0 < size <= 65536:
                 raise ValueError("Body too large")
-            data = validate(json.loads(self.rfile.read(size)))
+            body = json.loads(self.rfile.read(size))
+            speech = isinstance(body, dict) and body.get("modality") == "audio" and body.get("model") == "macos-speech"
+            data = validate_speech(body) if speech else validate(body)
         except (ValueError, TypeError, KeyError):
             return self.respond(400, {"error": "invalid input"})
         if not LOCK.acquire(blocking=False):
             return self.respond(429, {"error": "worker busy"})
         try:
-            result = infer(data)
+            result = infer_speech(data) if speech else infer(data)
         except Exception:
             return self.respond(503, {"error": "inference unavailable"})
         finally:

@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseU
 import { ApiBearerAuth, ApiAcceptedResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
-import { ImageInput, JobReceipt } from './generation.dto';
+import { ImageInput, JobReceipt, SpeechInput } from './generation.dto';
 import { GenerationService, models } from './generation.service';
 import { StudioService } from './studio.service';
 import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto';
@@ -15,6 +15,10 @@ class GenerationController {
   @Post('image/:model') @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
   submit(@Req() req:LabRequest,@Param('model') model:string,@Body() body:ImageInput,@Headers('idempotency-key') key?:string){
     return this.generation.submit(req.principal!.id,req.auditId,model,body,key);
+  }
+  @Post('audio/:model') @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
+  speech(@Req() req:LabRequest,@Param('model') model:string,@Body() body:SpeechInput,@Headers('idempotency-key') key?:string){
+    return this.generation.submitSpeech(req.principal!.id,req.auditId,model,body,key);
   }
   @Get('jobs') history(@Req() req:LabRequest){return this.generation.history(req.principal!.id);}
   @Get('jobs/:id') status(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.generation.status(req.principal!.id,id);}
@@ -32,7 +36,7 @@ class GenerationController {
   @Get('statistics') statistics(@Req() req:LabRequest){return this.studio.statistics(req.principal!.id);}
   @Get('jobs/:id/output') async output(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Res() reply:FastifyReply){
     const output=await this.generation.output(req.principal!.id,id);
-    return reply.type('image/png').header('X-Content-Type-Options','nosniff').send(output);
+    return reply.type(output.type).header('X-Content-Type-Options','nosniff').send(output.bytes);
   }
 }
 @Module({imports:[AuthModule],controllers:[GenerationController],providers:[GenerationService,StudioService],exports:[GenerationService]})

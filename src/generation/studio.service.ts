@@ -34,9 +34,10 @@ export class StudioService {
     }catch(e){await conn.query('ROLLBACK');throw e;}finally{conn.release();}
   }
   async retry(owner:string,requestId:string|undefined,id:string,body:RetryInput,key?:string){
-    const row=(await this.db.query("SELECT model,input,status FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
+    const row=(await this.db.query("SELECT modality,model,input,status FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
     if(!row)throw new NotFoundException('Job not found');
     if(!['failed','cancelled'].includes(row.status))throw new ConflictException('Only failed or cancelled jobs can be retried');
+    if(row.modality==='audio'){if(body.lite)throw new BadRequestException('Lite retry is only supported for images');return this.generation.submitSpeech(owner,requestId,row.model,row.input,key);}
     const input={...row.input};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);}
     return this.generation.submit(owner,requestId,row.model,input,key);
   }

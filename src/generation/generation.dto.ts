@@ -18,3 +18,9 @@ export class JobReceipt {
   @ApiProperty() model!:string;
   @ApiProperty() modality!:string;
 }
+
+export class SpeechInput {
+  @ApiProperty({minLength:1,maxLength:1000}) @IsString() @Length(1,1000) text!:string;
+  @ApiPropertyOptional({minLength:1,maxLength:60}) @IsOptional() @IsString() @Length(1,60) voice?:string;
+  @ApiPropertyOptional({minimum:50,maximum:200,default:100}) @IsOptional() @IsInt() @Min(50) @Max(200) speedPercent?:number;
+}

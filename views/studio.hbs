@@ -4,6 +4,7 @@
   <div class="studio-layout">
     <aside class="studio-rail" aria-label="Studio workspace">
       <button data-workspace="images" aria-pressed="true">▧ Images</button>
+      <button data-workspace="audio" aria-pressed="false">♫ Audio</button>
       <button data-workspace="queue" aria-pressed="false">☷ Queue <span id="queue-count"></span></button>
       <button data-workspace="prompts" aria-pressed="false">✦ Prompt vault</button>
       <button data-workspace="settings" aria-pressed="false">⚙ Settings</button>
@@ -24,6 +25,17 @@
           </div>
         </details>
         <div id="gallery"></div><p id="gallery-empty">No images yet. Generate your first image.</p>
+      </section>
+      <section id="workspace-audio" hidden>
+        <div class="workspace-heading"><h2>Audio · Text to speech</h2></div>
+        <form id="speech-form">
+          <label>Model<select id="speech-model" required></select></label>
+          <label>Script<textarea id="speech-text" required maxlength="1000" rows="6" placeholder="Write the words you want to hear…"></textarea></label>
+          <label>Installed voice<input id="speech-voice" value="Samantha" maxlength="60" required></label>
+          <label>Speed (%)<input id="speech-speed" type="number" min="50" max="200" value="100" required></label>
+          <button id="speech-generate" class="studio-primary" disabled>Generate speech</button><p id="speech-status" role="status"></p>
+        </form>
+        <h3>Audio library</h3><div id="audio-library"></div>
       </section>
       <section id="workspace-queue" hidden><div class="workspace-heading"><h2>Generation queue</h2><button id="queue-refresh" type="button">Refresh</button></div><div id="history"></div></section>
       <section id="workspace-prompts" hidden><h2>Prompt vault</h2><form id="prompt-vault-form"><label>Title<input id="prompt-vault-name" maxlength="120" required></label><label>Prompt<textarea id="prompt-vault-text" maxlength="4000" rows="5" required></textarea></label><div class="studio-actions"><button id="prompt-save" class="studio-primary">Save prompt</button><button id="prompt-edit-cancel" type="button" hidden>Cancel edit</button></div></form><input id="prompt-vault-search" type="search" placeholder="Search titles and prompts…" aria-label="Search prompts"><div id="prompt-vault-list"></div></section>

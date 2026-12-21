@@ -83,6 +83,21 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('PATCH',prompts+'/'+saved.json().id,own,{title:'Updated',prompt:'Edited'})).json().prompt,'Edited');
     assert.equal((await send('DELETE',prompts+'/'+saved.json().id,own)).statusCode,200);
     assert.ok((await send('GET','/v1/generation/statistics',own)).json().some((x:{status:string})=>x.status==='succeeded'));
+    const speech='/v1/generation/audio/macos-speech';
+    delete process.env.ENABLE_MACOS_SPEECH;
+    assert.equal((await send('POST',speech,auth,{text:'Speech test'})).statusCode,503);
+    process.env.ENABLE_MACOS_SPEECH='true';
+    assert.equal((await send('POST',speech,auth,{text:'Speech test',speedPercent:300})).statusCode,400);
+    const spoken=await send('POST',speech,auth,{text:'Speech test',voice:'Samantha',speedPercent:100});
+    assert.equal(spoken.statusCode,202,spoken.body);const spokenId=spoken.json().id;
+    const wav=Buffer.alloc(44+3200);wav.write('RIFF',0);wav.writeUInt32LE(wav.length-8,4);wav.write('WAVEfmt ',8);wav.writeUInt32LE(16,16);wav.writeUInt16LE(1,20);wav.writeUInt16LE(1,22);wav.writeUInt32LE(16000,24);wav.writeUInt32LE(32000,28);wav.writeUInt16LE(2,32);wav.writeUInt16LE(16,34);wav.write('data',36);wav.writeUInt32LE(3200,40);
+    global.fetch=async()=>new Response(JSON.stringify({wav_base64:wav.toString('base64')}),{status:200});
+    try{assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);}finally{global.fetch=oldFetch;delete process.env.ENABLE_MACOS_SPEECH;}
+    const wavOutput=await send('GET','/v1/generation/jobs/'+spokenId+'/output',own);
+    assert.equal(wavOutput.statusCode,200);assert.equal(wavOutput.headers['content-type'],'audio/wav');
+    assert.equal((await send('GET','/v1/generation/jobs/'+spokenId+'/output',foreign)).statusCode,404);
+    const audioUsage=(await db.query('SELECT audio_ms,pixel_steps,charge_micros FROM inference_usage WHERE job_id=$1',[spokenId])).rows[0];
+    assert.equal(Number(audioUsage.audio_ms),100);assert.equal(Number(audioUsage.pixel_steps),0);assert.equal(Number(audioUsage.charge_micros),0);
     const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session'});
     assert.equal(studioJob.statusCode,202,studioJob.body);
     const jobPath='/v1/generation/jobs/'+studioJob.json().id;

@@ -5,3 +5,6 @@ Set `FLUX2_MODEL_PATH` to a locally downloaded, license-reviewed Klein snapshot;
 python server.py
 ```
 The same private contract can wrap the existing Studio's mflux or sd.cpp runners. Their allowed arguments must be constructed from DTO parameters, never user-provided arbitrary flags.
+
+### macOS Speech (upstream Studio engine)
+On a private Apple host with installed System voices and FFmpeg, the provider can also run the existing Studio's text-to-speech workflow. Set ENABLE_MACOS_SPEECH=true on both the provider and Fermy. Do so only after a real-host acceptance run; this is disabled by default. The API accepts text, installed voice name and integer speed percentage. The provider uses temporary files, fixed subprocess arguments and time limits; the output is bounded mono PCM WAV. The Python provider may run without image dependencies when only speech is used. Audio duration is validated and separately metered in milliseconds.

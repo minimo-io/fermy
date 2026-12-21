@@ -35,6 +35,7 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 |---|---|
 | GET /v1/generation/models | Model catalog |
 | POST /v1/generation/image/flux-2 | Submit typed image generation job, HTTP 202 |
+| POST /v1/generation/audio/macos-speech | Submit speech job (opt-in private macOS provider) |
 | GET /v1/generation/jobs | Account jobs |
 | GET /v1/generation/jobs/:id | Job status |
 | GET /v1/generation/jobs/:id/output | Owner-only PNG output |
@@ -49,7 +50,7 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 | POST /v1/decision/is-spam | Explicit heuristic demonstration, not a trained model |
 | GET /v1/data/whiskys/scotland | Empty curated dataset until sourced |
 
-Reserve `/v1/generation/audio/:model`, `/v1/generation/video/:model` and `/v1/generation/text/:model` for real capability modules. Do not publish placeholder endpoints returning invented data. Model IDs identify capabilities and not arbitrary command names; maintain a validated model registry. No unversioned legacy public API.
+Reserve additional models under `/v1/generation/audio/:model`, and reserve `/v1/generation/video/:model` and `/v1/generation/text/:model` for real capability modules. Do not publish placeholder endpoints returning invented data. Model IDs identify capabilities and not arbitrary command names; maintain a validated model registry. No unversioned legacy public API.
 
 ## Run locally
 

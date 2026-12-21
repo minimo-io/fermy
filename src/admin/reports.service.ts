@@ -23,7 +23,7 @@ export class ReportsService{
       round(percentile_cont(0.95) WITHIN GROUP (ORDER BY r.elapsed_ms)) AS p95_ms,count(DISTINCT r.account_id)::int AS users
       FROM api_requests r LEFT JOIN accounts a ON a.id=r.account_id ${where} GROUP BY r.method,r.endpoint ORDER BY calls DESC`,filters)).rows;
     const inference=(await this.db.query(`SELECT u.model,u.outcome,count(*)::int AS jobs,sum(u.elapsed_ms) AS compute_ms,
-      sum(u.output_count) AS outputs,sum(u.pixel_steps) AS pixel_steps,sum(u.charge_micros) AS charge_micros
+      sum(u.output_count) AS outputs,sum(u.pixel_steps) AS pixel_steps,sum(u.audio_ms) AS audio_ms,sum(u.charge_micros) AS charge_micros
       FROM inference_usage u JOIN accounts a ON a.id=u.account_id
       WHERE ($1::int IS NULL OR u.created_at>now()-make_interval(days=>$1)) AND ($2::text IS NULL OR a.email=$2)
       GROUP BY u.model,u.outcome ORDER BY jobs DESC`,[period,account])).rows;
