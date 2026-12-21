@@ -16,7 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from media_adapter import MODELS, run_media, mflux_references
+from media_adapter import MODELS, IMAGE_MODELS, run_image, run_media, mflux_references
 
 TOKEN = os.environ["INFERENCE_WORKER_TOKEN"]
 if len(TOKEN) < 32:
@@ -136,6 +136,7 @@ def infer(data):
 
 
 def execute(body):
+    if body.get("model") in IMAGE_MODELS: return run_image(body)
     speech = body.get("modality") == "audio" and body.get("model") == "macos-speech"
     media = body.get("model") in MODELS
     data = body["input"] if media else validate_speech(body) if speech else validate(body)
@@ -197,7 +198,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0<size<=57*1024*1024: raise ValueError("Body too large")
             body=json.loads(self.rfile.read(size));job_id=str(uuid.UUID(body["job_id"]))
             if job_id!=body["job_id"]: raise ValueError("Invalid ID")
-            if body.get("model") not in MODELS:
+            if body.get("model") not in MODELS and body.get("model") not in IMAGE_MODELS:
                 if body.get("model")=="macos-speech": validate_speech(body)
                 else: validate(body)
         except (ValueError,TypeError,KeyError): return self.respond(400,{"error":"invalid input"})

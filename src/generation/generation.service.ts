@@ -3,13 +3,14 @@ import { Db } from '../db/db.module';
 import { workerConfig } from '../config';
 import { digest } from '../auth/crypto';
 import { MediaInput } from './media.dto';
-import { mediaModels, mediaEnabled } from './media-catalog';
+import { mediaModels, mediaEnabled, additionalImages } from './media-catalog';
 import { ImageInput, SpeechInput } from './generation.dto';
 
 export const models = ():Array<{id:string;modality:string;available:boolean;capabilities:string[];defaults:{width?:number;height?:number;steps?:number;speedPercent?:number};checkpoint?:string|null}> => [
   {id:'flux-2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_FLUX2_CUDA!=='false',capabilities:['text-to-image'],defaults:{width:768,height:768,steps:4}},
   {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image','image-to-image'],defaults:{width:1024,height:1024,steps:4}},
   {id:'mflux-flux2-edit',modality:'image',available:!!workerConfig()&&mediaEnabled('mflux-flux2-edit'),capabilities:['image-edit'],defaults:{width:768,height:768,steps:4}},
+  ...additionalImages.map(m=>({id:m.id,modality:'image',available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.capabilities,defaults:{width:m.width,height:m.height,steps:m.steps}})),
   ...mediaModels.map(m=>({id:m.id,modality:m.modality,available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.operations,checkpoint:m.checkpoint,defaults:{}})),
   {id:'macos-speech',modality:'audio',available:!!workerConfig()&&process.env.ENABLE_MACOS_SPEECH==='true',capabilities:['text-to-speech'],defaults:{speedPercent:100}},
 ];
@@ -21,8 +22,8 @@ export class GenerationService {
     if(!entry)throw new NotFoundException('Unknown image model');
     if(!entry.available)throw new ServiceUnavailableException('Inference worker not configured');
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
-    const refs=body.referenceIds??[];if((model==='mflux-flux2-edit'&&!refs.length)||(model==='mflux-flux2'&&refs.length>1)||(model==='flux-2'&&refs.length))throw new BadRequestException('Invalid reference count for model');
-    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.75}:{})};
+    const refs=body.referenceIds??[],extra=additionalImages.find(m=>m.id===model);const max=extra?.maxRefs??(model==='mflux-flux2-edit'?4:model==='mflux-flux2'?1:0);if(refs.length>max||(extra?.required||model==='mflux-flux2-edit')&&!refs.length)throw new BadRequestException('Invalid reference count for model');if(!extra&&(body.steps??4)>30)throw new BadRequestException('Maximum 30 steps for this model');if((body.cfg!=null&&!entry.capabilities.includes('cfg'))||(body.negativePrompt!=null&&!entry.capabilities.includes('negative-prompt'))||(body.offload!=null&&!entry.capabilities.includes('offload')))throw new BadRequestException('Unsupported model option');
+    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.75}:{}),...(body.cfg!=null?{cfg:body.cfg}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(body.offload!=null?{offload:body.offload}:{})};
     return this.admit(owner,requestId,'image',model,input,key);
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){
@@ -59,7 +60,7 @@ export class GenerationService {
       if(Array.isArray(input.referenceIds))for(const id of input.referenceIds)references.push([id,'image']);
       if(input.sourceId)references.push([input.sourceId,input.operation==='i2v'?'image':modality]);
       if(input.soundtrackId)references.push([input.soundtrackId,'audio']);
-      let referenceBytes=0;for(const [id,kind] of references){const r=await conn.query('SELECT octet_length(content) AS bytes FROM studio_assets WHERE account_id=$1 AND id=$2 AND mime LIKE $3',[owner,id,kind+'/%']);if(!r.rowCount)throw new NotFoundException('Reference asset not found or wrong media type');referenceBytes+=Number(r.rows[0].bytes);}if(referenceBytes>40*1024*1024)throw new BadRequestException('References exceed 40 MiB');
+      let sensitive=false;let referenceBytes=0;for(const [id,kind] of references){const r=await conn.query('SELECT octet_length(content) AS bytes,sensitive FROM studio_assets WHERE account_id=$1 AND id=$2 AND mime LIKE $3',[owner,id,kind+'/%']);if(!r.rowCount)throw new NotFoundException('Reference asset not found or wrong media type');referenceBytes+=Number(r.rows[0].bytes);sensitive||=r.rows[0].sensitive;}if(referenceBytes>40*1024*1024)throw new BadRequestException('References exceed 40 MiB');
       // Bound global queue admission and per-account limits in one transaction.
       await conn.query('SELECT pg_advisory_xact_lock(6912031)');
       let job=key ? (await conn.query('SELECT id,status,modality,model,input_hash FROM generation_jobs WHERE account_id=$1 AND idempotency_key=$2',[owner,key])).rows[0] : undefined;
@@ -71,7 +72,7 @@ export class GenerationService {
       }
       const stats=(await conn.query("SELECT count(*) FILTER(WHERE status IN ('queued','running'))::int AS pending, count(*) FILTER(WHERE account_id=$1 AND status IN ('queued','running'))::int AS owned_pending, count(*) FILTER(WHERE account_id=$1 AND created_at>now()-interval '1 day')::int AS daily FROM generation_jobs",[owner])).rows[0];
       if(stats.pending>=100 || stats.owned_pending>=3 || stats.daily>=20) throw new HttpException('Free-tier generation limit reached',429);
-      job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash])).rows[0];
+      job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash,sensitive) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash,sensitive])).rows[0];
       await conn.query('COMMIT');
       return job;
     } catch(e) { await conn.query('ROLLBACK'); throw e; } finally { conn.release(); }
@@ -81,6 +82,8 @@ export class GenerationService {
     if(!row) throw new NotFoundException('Job not found');
     return {...row,output:row.has_output?'/v1/generation/jobs/'+id+'/output':null};
   }
+  async estimate(owner:string,model:string){const entry=models().find(m=>m.id===model);if(!entry)throw new NotFoundException('Unknown model');const row=(await this.db.query("SELECT count(*)::int AS samples,round(avg(compute_ms))::int AS mean_ms FROM generation_jobs WHERE account_id=$1 AND model=$2 AND status='succeeded' AND compute_ms IS NOT NULL",[owner,model])).rows[0];return {model,samples:row.samples,estimated_ms:row.mean_ms??null,available:entry.available};}
+  async countDownload(owner:string,id:string){await this.db.query('UPDATE generation_jobs SET download_count=download_count+1 WHERE account_id=$1 AND id=$2',[owner,id]);}
   async output(owner:string,id:string) {
     const row=(await this.db.query("SELECT modality,result FROM generation_jobs WHERE account_id=$1 AND id=$2 AND status='succeeded'",[owner,id])).rows[0];
     if(row?.result?.transcript)return {type:'application/json',bytes:Buffer.from(JSON.stringify(row.result.transcript))};
@@ -88,7 +91,7 @@ export class GenerationService {
     if(!encoded)throw new NotFoundException('Output not found');
     return {type:row.result.wav_base64?'audio/wav':row.result.mp4_base64?'video/mp4':'image/png',bytes:Buffer.from(encoded,'base64')};
   }
-  async history(owner:string) {
-    return (await this.db.query("SELECT id,status,modality,model,input,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner])).rows;
+  async history(owner:string,unlocked=false) {
+    return (await this.db.query("SELECT id,status,modality,model,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,sensitive,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner,unlocked])).rows;
   }
 }

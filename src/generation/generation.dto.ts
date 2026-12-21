@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Length, Max, Min, IsDivisibleBy, IsUUID, IsArray, ArrayMaxSize, ArrayUnique, IsNumber } from 'class-validator';
+import { IsInt, IsOptional, IsString, Length, Max, Min, IsDivisibleBy, IsUUID, IsArray, ArrayMaxSize, ArrayUnique, IsNumber, IsBoolean, MaxLength } from 'class-validator';
 export class ImageInput {
   @ApiProperty({minLength:1,maxLength:4000,example:'An astronomical observatory under a clear sky'})
   @IsString() @Length(1,4000) prompt!:string;
@@ -7,12 +7,15 @@ export class ImageInput {
   @IsOptional() @IsInt() @Min(256) @Max(1024) @IsDivisibleBy(16) width?:number;
   @ApiPropertyOptional({minimum:256,maximum:1024,default:768})
   @IsOptional() @IsInt() @Min(256) @Max(1024) @IsDivisibleBy(16) height?:number;
-  @ApiPropertyOptional({minimum:1,maximum:30,default:4})
-  @IsOptional() @IsInt() @Min(1) @Max(30) steps?:number;
+  @ApiPropertyOptional({minimum:1,maximum:100,default:4})
+  @IsOptional() @IsInt() @Min(1) @Max(100) steps?:number;
   @ApiPropertyOptional({minimum:0,maximum:2147483647})
   @IsOptional() @IsInt() @Min(0) @Max(2147483647) seed?:number;
-  @ApiPropertyOptional({type:[String],maxItems:4}) @IsOptional() @IsArray() @ArrayMaxSize(4) @ArrayUnique() @IsUUID('4',{each:true}) referenceIds?:string[];
+  @ApiPropertyOptional({type:[String],maxItems:10}) @IsOptional() @IsArray() @ArrayMaxSize(10) @ArrayUnique() @IsUUID('4',{each:true}) referenceIds?:string[];
   @ApiPropertyOptional({minimum:0,maximum:1}) @IsOptional() @IsNumber() @Min(0) @Max(1) strength?:number;
+  @ApiPropertyOptional() @IsOptional() @IsNumber() @Min(1) @Max(15) cfg?:number;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) negativePrompt?:string;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() offload?:boolean;
 }
 export class JobReceipt {
   @ApiProperty() id!:string;

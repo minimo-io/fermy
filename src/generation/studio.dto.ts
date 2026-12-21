@@ -1,6 +1,8 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { ArrayMaxSize, IsArray, IsBoolean, IsOptional, IsString, IsUUID, ArrayUnique, ArrayMinSize, Length, MaxLength } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsIn, IsOptional, IsString, IsUUID, ArrayUnique, ArrayMinSize, Length, MaxLength } from 'class-validator';
 export class GalleryUpdate {
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() featured?:boolean;
+  @ApiPropertyOptional() @IsOptional() @IsBoolean() sensitive?:boolean;
   @ApiPropertyOptional() @IsOptional() @IsBoolean() favorite?:boolean;
   @ApiPropertyOptional({type:[String],maxItems:20}) @IsOptional() @IsArray() @ArrayMaxSize(20) @IsString({each:true}) @Length(1,48,{each:true}) tags?:string[];
   @ApiPropertyOptional({maxLength:80}) @IsOptional() @IsString() @MaxLength(80) collection?:string;
@@ -14,4 +16,16 @@ export class RetryInput {
 }
 export class QueueOrder {
   @ApiProperty({type:[String],minItems:1,maxItems:3}) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(3) @ArrayUnique() @IsUUID('4',{each:true}) ids!:string[];
+}
+
+export class PreferencesInput {
+ @ApiPropertyOptional({type:[String]}) @IsOptional() @IsArray() @ArrayMaxSize(64) @ArrayUnique() @IsString({each:true}) @Length(1,80,{each:true}) hiddenModels?:string[];
+ @ApiPropertyOptional({enum:['system','light','dark']}) @IsOptional() @IsIn(['system','light','dark']) theme?:string;
+ @ApiPropertyOptional() @IsOptional() @IsBoolean() notifications?:boolean;
+}
+export class UnlockInput {
+ @ApiProperty() @IsString() @Length(1,256) password!:string;
+}
+export class BulkDeleteInput {
+ @ApiProperty({type:[String]}) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique() @IsUUID('4',{each:true}) ids!:string[];
 }

@@ -5,18 +5,19 @@ import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto
 @Injectable()
 export class StudioService {
   constructor(private readonly db:Db,private readonly generation:GenerationService){}
-  async gallery(owner:string){
-    return (await this.db.query("SELECT id,model,modality,input,created_at,finished_at,favorite,tags,collection FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner])).rows;
+  async gallery(owner:string,unlocked=false){
+    return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner,unlocked])).rows;
   }
   async updateGallery(owner:string,id:string,body:GalleryUpdate){
-    const row=(await this.db.query("UPDATE generation_jobs SET favorite=COALESCE($3,favorite),tags=COALESCE($4,tags),collection=COALESCE($5,collection) WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL RETURNING id,favorite,tags,collection",[owner,id,body.favorite??null,body.tags==null?null:[...new Set(body.tags.map(t=>t.trim()).filter(Boolean))],body.collection?.trim()??null])).rows[0];
-    if(!row)throw new NotFoundException('Image not found');return row;
+    const row=(await this.db.query("UPDATE generation_jobs SET favorite=COALESCE($3,favorite),tags=COALESCE($4,tags),collection=COALESCE($5,collection),featured=COALESCE($6,featured),sensitive=COALESCE($7,sensitive) WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL RETURNING id,favorite,tags,collection,featured,sensitive",[owner,id,body.favorite??null,body.tags==null?null:[...new Set(body.tags.map(t=>t.trim()).filter(Boolean))],body.collection?.trim()??null,body.featured??null,body.sensitive??null])).rows[0];
+    if(!row)throw new NotFoundException('Image not found');if(body.sensitive===true)await this.db.query('UPDATE studio_assets SET sensitive=true WHERE account_id=$1 AND source_job_id=$2',[owner,id]);return row;
   }
   async removeGallery(owner:string,id:string){
     const row=(await this.db.query("UPDATE generation_jobs SET result=NULL,deleted_at=now() WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL AND NOT favorite RETURNING id",[owner,id])).rows[0];
     if(!row){const found=(await this.db.query("SELECT favorite FROM generation_jobs WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL",[owner,id])).rows[0];if(found?.favorite)throw new ConflictException('Unfavorite before deleting');throw new NotFoundException('Image not found');}
     return row;
   }
+  async bulkDelete(owner:string,ids:string[]){const r=await this.db.query("UPDATE generation_jobs SET result=NULL,deleted_at=now() WHERE account_id=$1 AND id=ANY($2::uuid[]) AND status='succeeded' AND deleted_at IS NULL AND NOT favorite RETURNING id",[owner,ids]);return {deleted:r.rows.map(x=>x.id),skipped:ids.length-r.rows.length};}
   async cancel(owner:string,id:string){
     const row=(await this.db.query("UPDATE generation_jobs SET status='cancelled',finished_at=now() WHERE account_id=$1 AND id=$2 AND status='queued' RETURNING id,status",[owner,id])).rows[0];
     if(row)return row;const active=(await this.db.query("UPDATE generation_jobs SET cancel_requested_at=COALESCE(cancel_requested_at,now()) WHERE account_id=$1 AND id=$2 AND status='running' RETURNING id,status,cancel_requested_at",[owner,id])).rows[0];if(active)return active;await this.generation.status(owner,id);throw new ConflictException('Job is no longer active');
