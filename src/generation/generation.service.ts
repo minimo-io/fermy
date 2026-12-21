@@ -5,17 +5,19 @@ import { digest } from '../auth/crypto';
 import { ImageInput, SpeechInput } from './generation.dto';
 
 export const models = () => [
-  {id:'flux-2',modality:'image',available:!!workerConfig(),capabilities:['text-to-image'],defaults:{width:768,height:768,steps:4}},
+  {id:'flux-2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_FLUX2_CUDA!=='false',capabilities:['text-to-image'],defaults:{width:768,height:768,steps:4}},
+  {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image'],defaults:{width:1024,height:1024,steps:4}},
   {id:'macos-speech',modality:'audio',available:!!workerConfig()&&process.env.ENABLE_MACOS_SPEECH==='true',capabilities:['text-to-speech'],defaults:{speedPercent:100}},
 ];
 @Injectable()
 export class GenerationService {
   constructor(private readonly db: Db) {}
   async submit(owner:string, requestId:string|undefined, model:string, body:ImageInput, key?:string) {
-    if(model!=='flux-2') throw new NotFoundException('Unknown image model');
-    if(!workerConfig()) throw new ServiceUnavailableException('Inference worker not configured');
+    const entry=models().find(m=>m.modality==='image'&&m.id===model);
+    if(!entry)throw new NotFoundException('Unknown image model');
+    if(!entry.available)throw new ServiceUnavailableException('Inference worker not configured');
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
-    const input={prompt:body.prompt.trim(),width:body.width??768,height:body.height??768,steps:body.steps??4,seed:body.seed??null};
+    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??4,seed:body.seed??null};
     return this.admit(owner,requestId,'image',model,input,key);
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){

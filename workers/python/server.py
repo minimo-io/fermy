@@ -8,6 +8,7 @@ import secrets
 import threading
 import platform
 import re
+import shutil
 import subprocess
 import tempfile
 from pathlib import Path
@@ -22,7 +23,7 @@ PIPELINE = None
 
 
 def validate(body):
-    if not isinstance(body, dict) or body.get("modality") != "image" or body.get("model") != "flux-2":
+    if not isinstance(body, dict) or body.get("modality") != "image" or body.get("model") not in ("flux-2", "mflux-flux2"):
         raise ValueError("Unknown model")
     data = body.get("input")
     if not isinstance(data, dict) or set(data) != {"prompt", "width", "height", "steps", "seed"}:
@@ -69,6 +70,36 @@ def infer_speech(data):
         if output.stat().st_size > 6 * 1024 * 1024:
             raise RuntimeError("Audio too large")
         return {"wav_base64": base64.b64encode(output.read_bytes()).decode("ascii")}
+
+
+def infer_mflux(data):
+    # Upstream mflux FLUX.2 text-to-image adapter, with fixed typed arguments.
+    if os.environ.get("ENABLE_MFLUX_FLUX2") != "true" or platform.system() != "Darwin":
+        raise RuntimeError("mflux disabled")
+    command = shutil.which("mflux-generate-flux2")
+    checkpoint = os.environ.get("MFLUX_FLUX2_MODEL_PATH")
+    if not command or not checkpoint or not Path(checkpoint).is_dir():
+        raise RuntimeError("mflux checkpoint or executable unavailable")
+    from PIL import Image
+    with tempfile.TemporaryDirectory(prefix="fermy-mflux-") as tmp:
+        output = Path(tmp) / "output.png"
+        seed = data["seed"] if data["seed"] is not None else secrets.randbelow(2**31)
+        subprocess.run([command, "--model", checkpoint, "--base-model", "flux2-klein-4b",
+                        "--prompt=" + data["prompt"], "--output", str(output),
+                        "--width", str(data["width"]), "--height", str(data["height"]),
+                        "--steps", str(data["steps"]), "--seed", str(seed)],
+                       check=True, timeout=540, capture_output=True)
+        if output.stat().st_size > 6 * 1024 * 1024:
+            raise RuntimeError("Image too large")
+        with Image.open(output) as image:
+            if image.size != (data["width"], data["height"]):
+                raise RuntimeError("Unexpected image dimensions")
+            buf = io.BytesIO()
+            image.convert("RGB").save(buf, "PNG")
+        encoded = base64.b64encode(buf.getvalue()).decode("ascii")
+        if len(encoded) > 7_500_000:
+            raise RuntimeError("Output too large")
+        return {"png_base64": encoded}
 
 
 def infer(data):
@@ -127,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
         if not LOCK.acquire(blocking=False):
             return self.respond(429, {"error": "worker busy"})
         try:
-            result = infer_speech(data) if speech else infer(data)
+            result = infer_speech(data) if speech else infer_mflux(data) if body["model"] == "mflux-flux2" else infer(data)
         except Exception:
             return self.respond(503, {"error": "inference unavailable"})
         finally:

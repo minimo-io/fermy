@@ -55,3 +55,5 @@ Implemented in NestJS: gallery listing and image details; prompt/model/date/tag/
 Waiting jobs can also be reordered within an account's existing queue slots; this preserves the shared queue's cross-account scheduling. Saved prompts support editing as well as creation and deletion.
 
 The audio workspace now supports the upstream macOS Speech text-to-speech workflow through the same durable Fermy queue and private Python adapter. Audio playback/download and a private audio library use owner-checked outputs; duration is metered. This engine is disabled until explicitly configured and real-host tested. Other audio workflows and video remain pending.
+
+The upstream mflux FLUX.2 text-to-image engine is also available as a separately configured model ID with its original defaults. It is disabled until private host acceptance; reference conditioning is not yet implemented.

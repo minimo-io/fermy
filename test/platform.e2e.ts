@@ -98,6 +98,16 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET','/v1/generation/jobs/'+spokenId+'/output',foreign)).statusCode,404);
     const audioUsage=(await db.query('SELECT audio_ms,pixel_steps,charge_micros FROM inference_usage WHERE job_id=$1',[spokenId])).rows[0];
     assert.equal(Number(audioUsage.audio_ms),100);assert.equal(Number(audioUsage.pixel_steps),0);assert.equal(Number(audioUsage.charge_micros),0);
+    delete process.env.ENABLE_MFLUX_FLUX2;
+    const mflux='/v1/generation/image/mflux-flux2';
+    assert.equal((await send('POST',mflux,auth,{prompt:'Test mflux'})).statusCode,503);
+    process.env.ENABLE_MFLUX_FLUX2='true';
+    const mfluxJob=await send('POST',mflux,auth,{prompt:'Test mflux'});
+    assert.equal(mfluxJob.statusCode,202,mfluxJob.body);
+    const savedMflux=(await db.query('SELECT input FROM generation_jobs WHERE id=$1',[mfluxJob.json().id])).rows[0].input;
+    assert.equal(savedMflux.width,1024);assert.equal(savedMflux.height,1024);
+    assert.equal((await send('POST','/v1/generation/jobs/'+mfluxJob.json().id+'/cancel',own,{})).statusCode,200);
+    delete process.env.ENABLE_MFLUX_FLUX2;
     const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session'});
     assert.equal(studioJob.statusCode,202,studioJob.body);
     const jobPath='/v1/generation/jobs/'+studioJob.json().id;

@@ -35,6 +35,7 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 |---|---|
 | GET /v1/generation/models | Model catalog |
 | POST /v1/generation/image/flux-2 | Submit typed image generation job, HTTP 202 |
+| POST /v1/generation/image/mflux-flux2 | Upstream mflux FLUX.2 text-to-image (opt-in) |
 | POST /v1/generation/audio/macos-speech | Submit speech job (opt-in private macOS provider) |
 | GET /v1/generation/jobs | Account jobs |
 | GET /v1/generation/jobs/:id | Job status |
