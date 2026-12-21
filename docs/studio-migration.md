@@ -28,7 +28,7 @@ Upstream: [minimo-io/image-gen](https://github.com/minimo-io/image-gen), referen
 | Sensitive media lock/unlock | /v1/generation/sensitive | implemented |
 | WebP utility | /studio tools | browser batch conversion and ZIP implemented |
 | Agent interface | /v1/mcp | implemented |
-| System/storage | /v1/generation/admin/runtime | read-only admin status; install/delete remains operator-managed |
+| System/storage | /v1/generation/admin/runtime | admin status and opt-in managed checkpoint installation/deletion |
 
 Map legacy `w/h` to `width/height`, prompt/steps/seed to validated DTO. Expose typed per-model knobs only as supported. Reject arbitrary `extra` command-line arguments and client HF tokens; those are unacceptable on the hosted public API. Translate feature semantics, not insecure implementation details. For image editing, store validated owner-scoped asset IDs and links to generated results rather than accepting arbitrary paths or unbounded base64 in a job request.
 
@@ -69,6 +69,8 @@ The stateless JSON-RPC MCP endpoint is `POST /v1/mcp`. Use the account API key a
 
 WebP utility now supports a batch ZIP download and per-file/total result reporting, with bounded input/output and no upload of private images to the server.
 
-Admin runtime status is available in Studio settings for administrator sessions only. It reports private runtime platform, available scratch disk, active jobs and configured local checkpoints without exposing filesystem paths or credentials. Model installation/deletion remains operator-managed.
+Admin runtime status is available in Studio settings for administrator sessions only. It reports private runtime platform, available scratch disk, active jobs and configured local checkpoints without exposing filesystem paths or credentials. Model installation/deletion is optional and limited to operator-approved managed checkpoints.
 
 Telegram and email completion/cancellation/failure notifications are queued durably by PostgreSQL and delivered by the existing runner. An operator must provision verified destinations in the private `STUDIO_NOTIFICATION_RECIPIENTS` JSON map, keyed by account UUID, e.g. `{"account-uuid":{"telegram":"verified-chat-id","email":"verified@example.com"}}`. Configure the server-owned Telegram bot token and/or Mailgun domain/key/from in the environment. Users can opt in, test provisioned channels (once per five minutes), and view their delivery history. No user-supplied destination, external URL, credentials, prompts, or images are sent from the public API. Failed or ambiguous deliveries stay failed rather than risking duplicate outbound messages. Real external delivery requires deployment credentials; CI uses mocked delivery.
+
+Administrator checkpoint installation and deletion are available for explicitly approved managed models. The private inference worker requires a dedicated directory and fixed server-side repository and revision configuration; the browser never supplies a path or repository. A busy runtime leaves pending jobs queued. See the private runtime README for configuration. Real checkpoint downloads and GPU/model acceptance remain deployment-specific.

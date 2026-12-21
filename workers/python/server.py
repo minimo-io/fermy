@@ -16,6 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from model_management import ModelManagement, configured_models, approval
 from media_adapter import MODELS, IMAGE_MODELS, run_image, run_media, mflux_references
 
 TOKEN = os.environ["INFERENCE_WORKER_TOKEN"]
@@ -23,6 +24,7 @@ if len(TOKEN) < 32:
     raise RuntimeError("Worker token must have at least 32 characters")
 MODEL_PATH = os.environ.get("FLUX2_MODEL_PATH")  # approved local FLUX.2 Klein snapshot
 LOCK = threading.Lock()
+MANAGEMENT = ModelManagement(LOCK)
 PIPELINE = None
 ACTIVE = {}
 ACTIVE_LOCK = threading.Lock()
@@ -190,20 +192,32 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path != "/management/status": return self.job_route()
         if not self.authorized(): return self.respond(401,{"error":"unauthorized"})
-        names={"flux-2":"FLUX2_MODEL_PATH","mflux-flux2":"MFLUX_FLUX2_MODEL_PATH","mflux-flux2-edit":"MFLUX_FLUX2_MODEL_PATH"}
-        names.update({name:"STUDIO_MODEL_"+name.upper().replace("-","_") for name in (*MODELS,*IMAGE_MODELS)})
+        names=configured_models()
         configured=[]
         for name,var in names.items():
             if name.startswith("ffmpeg-"): ready=bool(shutil.which("ffmpeg"))
             else:
                 value=os.environ.get(var)
                 ready=bool(value and Path(value).exists())
-            configured.append({"id":name,"local_checkpoint":ready})
+            configured.append({"id":name,"local_checkpoint":ready,"managed":approval(name) is not None})
+        for name in IMAGE_MODELS:
+            if name.startswith("mflux-"):continue
+            group=name.removesuffix("-edit").upper().replace("-","_")
+            keys=["DIFFUSION","VAE"]+ (["CLIP","T5"] if group=="FLUX1" else ["ENCODER"])
+            if group=="MOSS_IMAGE":keys+=["TOKENIZER"]+(["VISION"] if name.endswith("-edit") else [])
+            ready=all(Path(os.environ["STUDIO_SD_"+group+"_"+key]).is_file() if os.environ.get("STUDIO_SD_"+group+"_"+key) else False for key in keys)
+            configured.append({"id":name,"local_checkpoint":ready,"managed":False})
+        configured.append({"id":"macos-speech","local_checkpoint":bool(shutil.which("say")),"managed":False})
         usage=shutil.disk_usage(os.environ.get("TMPDIR",tempfile.gettempdir()))
         with ACTIVE_LOCK: active=len(ACTIVE)
-        return self.respond(200,{"platform":platform.system(),"architecture":platform.machine(),"cpu_count":os.cpu_count(),"active":active,"scratch_total_bytes":usage.total,"scratch_free_bytes":usage.free,"models":configured})
+        return self.respond(200,{"platform":platform.system(),"architecture":platform.machine(),"cpu_count":os.cpu_count(),"active":active,"scratch_total_bytes":usage.total,"scratch_free_bytes":usage.free,"models":configured,"management":MANAGEMENT.status()})
 
     def do_POST(self):
+        managed=re.fullmatch(r"/management/models/([a-z0-9-]+)/(install|delete)",self.path)
+        if managed:
+            if not self.authorized():return self.respond(401,{"error":"unauthorized"})
+            code,result=MANAGEMENT.start(*managed.groups())
+            return self.respond(code,result)
         if self.path.startswith("/jobs/"): return self.job_route(True)
         if self.path != "/infer": return self.respond(404, {"error": "not found"})
         if not self.authorized(): return self.respond(401, {"error": "unauthorized"})

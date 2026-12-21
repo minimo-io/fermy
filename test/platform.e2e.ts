@@ -211,7 +211,10 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET','/v1/generation/admin/runtime',foreign)).statusCode,403);
     assert.equal((await send('GET','/v1/generation/admin/runtime',auth)).statusCode,403);
     global.fetch=async()=>new Response(JSON.stringify({platform:'test',models:[]}),{status:200});
-    try{const runtime=await send('GET','/v1/generation/admin/runtime',{cookie:a.cookie});assert.equal(runtime.statusCode,200,runtime.body);assert.equal(runtime.json().runtime.platform,'test');}finally{global.fetch=oldFetch;}
+    try{const runtime=await send('GET','/v1/generation/admin/runtime',{cookie:a.cookie});assert.equal(runtime.statusCode,200,runtime.body);assert.equal(runtime.json().runtime.platform,'test');
+      assert.equal((await send('POST','/v1/generation/admin/models/flux-2/install',auth,{})).statusCode,403);
+      assert.equal((await send('POST','/v1/generation/admin/models/flux-2/install',{...origin,cookie:a.cookie},{})).statusCode,202);
+    }finally{global.fetch=oldFetch;}
     const admin=await send('GET','/admin',{cookie:a.cookie});assert.equal(admin.statusCode,200,admin.body);assert.match(admin.body,/API calls by endpoint/);
     const filtered=await send('GET','/admin?days=all&endpoint='+encodeURIComponent('/v1/generation/image/:model')+'&account='+encodeURIComponent(a.email),{cookie:a.cookie});
     assert.equal(filtered.statusCode,200,filtered.body);assert.match(filtered.body,/v1\/generation\/image\/:model/);

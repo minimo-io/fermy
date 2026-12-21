@@ -8,7 +8,7 @@ import { MediaService } from './media.service';
 import { AssetInput, MediaInput } from './media.dto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
 import { workerConfig } from '../config';
 import { PreferencesService } from './preferences.service';
 import { StudioService } from './studio.service';
@@ -40,6 +40,7 @@ class GenerationController {
   @Get('models/:model/estimate') estimate(@Req() req:LabRequest,@Param('model') model:string){return this.generation.estimate(req.principal!.id,model);}
   @Get('settings') async settings(@Req() req:LabRequest){return {...await this.preferences.read(req.principal!.id),unlocked:await this.preferences.unlocked(req),admin:req.principal!.role==='admin'&&req.authKind==='session'};}
   @Get('admin/runtime') async runtime(@Req() req:LabRequest){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');const config=workerConfig();if(!config)return {configured:false};try{const response=await fetch(config.url+'/management/status',{headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error();return {configured:true,runtime:await response.json()};}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}}
+  @Post('admin/models/:model/:action') @HttpCode(202) async manageModel(@Req() req:LabRequest,@Param('model') model:string,@Param('action') action:string){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');if(!models().some(m=>m.id===model)||!['install','delete'].includes(action))throw new BadRequestException('Unknown model or action');const config=workerConfig();if(!config)throw new ServiceUnavailableException('Private inference runtime unavailable');let response:Response;try{response=await fetch(config.url+'/management/models/'+model+'/'+action,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}if(response.status===409)throw new ConflictException('Runtime busy');if(!response.ok)throw new BadRequestException('Model not approved for management');return {model,action,status:'running'};}
   @Patch('settings') settingsUpdate(@Req() req:LabRequest,@Body() body:PreferencesInput){return this.preferences.update(req.principal!.id,body);}
   @Get('settings/notifications') notificationHistory(@Req() req:LabRequest){return this.preferences.notificationHistory(req.principal!.id);}
   @Post('settings/notifications/:channel/test') @HttpCode(202) testNotification(@Req() req:LabRequest,@Param('channel') channel:string){return this.preferences.testNotification(req.principal!.id,channel);}

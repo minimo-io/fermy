@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { dispatchNotification } from './notifications';
 import { Pool } from 'pg';
 import { required, workerConfig } from '../config';
+class WorkerBusy extends Error {}
 const MAX_BYTES=29*1024*1024;
 type Job={id:string;account_id:string;modality:string;model:string;input:Record<string,unknown>};
 type InferenceResult={png_base64:string}|{wav_base64:string;audio_ms:number}|{mp4_base64:string;video_ms:number}|{transcript:{text:string;segments:unknown[]}};
@@ -21,6 +22,7 @@ export async function runInference(job:Job,config:NonNullable<ReturnType<typeof 
     body:JSON.stringify({job_id:job.id,modality:job.modality,model:job.model,input:job.input,attachments}),
     signal:AbortSignal.timeout(10*60*1000)
   });
+  if(response.status===429)throw new WorkerBusy();
   if(!response.ok) throw new Error('Worker rejected request');
   const reader=response.body?.getReader();
   if(!reader) throw new Error('Missing worker response');
@@ -67,7 +69,7 @@ export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof
     const attachments:Attachment[]=[];let total=0;
     for(const id of ids){const row=(await pool.query('SELECT mime,content FROM studio_assets WHERE id=$1 AND account_id=$2',[id,job.account_id])).rows[0];if(!row)throw new Error('Missing reference asset');total+=row.content.length;if(total>40*1024*1024)throw new Error('References exceed 40 MiB');attachments.push({id,mime:row.mime,base64:row.content.toString('base64')});}
     result=await runInference(job,config,attachments);
-  }catch{console.error('Inference failed',job.id);}finally{clearInterval(poll);}
+  }catch(e){if(e instanceof WorkerBusy){await pool.query("UPDATE generation_jobs SET status=CASE WHEN cancel_requested_at IS NULL THEN 'queued' ELSE 'cancelled' END,started_at=NULL,finished_at=CASE WHEN cancel_requested_at IS NULL THEN NULL ELSE now() END WHERE id=$1 AND status='running'",[job.id]);return false;}console.error('Inference failed',job.id);}finally{clearInterval(poll);}
   const elapsed=Math.round(performance.now()-start);
   const pixels=result&&job.modality==='image'?Number(job.input.width)*Number(job.input.height)*Number(job.input.steps):0;
   const audioMs=result&&'audio_ms' in result?result.audio_ms:0;
