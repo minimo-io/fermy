@@ -1,0 +1,85 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { setTimeout as sleep } from 'node:timers/promises';
+import { createApp } from '../src/main';
+import { Db } from '../src/db/db.module';
+import { dispatchOne } from '../src/generation/worker';
+test('platform: accounts, sessions, API keys, tenant isolation, metering, limits, admin',async(t)=>{
+  assert.ok(process.env.DATABASE_URL,'Set DATABASE_URL to a disposable migrated PostgreSQL');
+  assert.ok(new URL(process.env.DATABASE_URL).pathname.endsWith('_test'),'Refusing to run integration tests unless the database name ends in _test');
+  process.env.PUBLIC_ORIGIN='http://localhost:3000';
+  process.env.SIGNUP_ENABLED='true';
+  process.env.INFERENCE_WORKER_URL='http://127.0.0.1:8091';
+  process.env.INFERENCE_WORKER_TOKEN='test-only-token-not-production-123456';
+  const app=await createApp();const f=app.getHttpAdapter().getInstance();await f.ready();
+  const db=app.get(Db);
+  const send=(method:'GET'|'POST',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload});
+  const origin={origin:process.env.PUBLIC_ORIGIN!};
+  const signup=async()=>{
+    const email='test-'+randomUUID()+'@example.test';
+    const r=await send('POST','/signup',origin,{email,password:'TestPassword-1234'});
+    assert.equal(r.statusCode,303,r.body);
+    const cookie=r.cookies.find(c=>c.name==='lab_session');assert.ok(cookie?.value);
+    return {email,cookie:'lab_session='+cookie.value};
+  };
+  try{
+    assert.equal((await send('GET','/studio')).statusCode,303);
+    const a=await signup(),b=await signup();
+    assert.equal((await send('GET','/studio',{cookie:a.cookie})).statusCode,200);
+    assert.equal((await send('GET','/admin',{cookie:a.cookie})).statusCode,403);
+    assert.equal((await send('POST','/dashboard/keys',{cookie:a.cookie},{label:'blocked'})).statusCode,403);
+    const result=await send('POST','/dashboard/keys',{...origin,cookie:a.cookie},{label:'test'});
+    assert.equal(result.statusCode,201,result.body);
+    const key=result.body.match(/lab_[A-Za-z0-9_-]{43}/)?.[0];assert.ok(key);
+    const auth={authorization:'Bearer '+key};
+    assert.equal((await send('GET','/v1/generation/models',auth)).statusCode,200);
+    assert.equal((await send('GET','/v1/data/whiskys/scotland',auth)).statusCode,200);
+    assert.equal((await send('POST','/v1/decision/is-spam',auth,{text:'Claim your prize'})).json().is_spam,true);
+    assert.equal((await send('GET','/v1/generation/jobs')).statusCode,401);
+    assert.equal((await send('POST','/v1/generation/image/flux-2',{cookie:a.cookie},{prompt:'test'})).statusCode,401);
+    const body={prompt:'A test image',width:256,height:256,steps:1};
+    const first=await send('POST','/v1/generation/image/flux-2',{...auth,'idempotency-key':'one'},body);
+    assert.equal(first.statusCode,202,first.body);
+    const id=first.json().id;
+    assert.equal((await send('POST','/v1/generation/image/flux-2',{...auth,'idempotency-key':'one'},body)).json().id,id);
+    assert.equal((await send('GET','/v1/generation/jobs/'+id,{cookie:b.cookie})).statusCode,404);
+    assert.equal((await send('GET','/v1/generation/jobs/'+id,{cookie:a.cookie})).statusCode,200);
+    assert.equal((await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:b.cookie})).statusCode,404);
+    assert.equal((await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{...body,extra:'not allowed'})).statusCode,400);
+    // Test transport using a labeled fixture, never real provider credentials or GPU.
+    const oldFetch=global.fetch;
+    const fixture='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNVsAAAAASUVORK5CYII=';
+    global.fetch=async()=>new Response(JSON.stringify({png_base64:fixture}),{status:200});
+    try{
+      assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);
+      assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),false);
+    }finally{global.fetch=oldFetch;}
+    const completed=(await db.query('SELECT status FROM generation_jobs WHERE id=$1',[id])).rows[0];
+    assert.equal(completed.status,'succeeded');
+    const usage=(await db.query('SELECT * FROM inference_usage WHERE job_id=$1',[id])).rows;
+    assert.equal(usage.length,1);assert.equal(usage[0].charge_micros,'0');assert.equal(usage[0].price_version,'free-v1');assert.equal(usage[0].output_count,1);
+    assert.equal(Number(usage[0].pixel_steps),256*256);
+    const ownOutput=await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:a.cookie});
+    assert.equal(ownOutput.statusCode,200);assert.equal(ownOutput.headers['content-type'],'image/png');
+    assert.equal((await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:b.cookie})).statusCode,404);
+    const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session'});
+    assert.equal(studioJob.statusCode,202,studioJob.body);
+    await sleep(100);
+    const logged=(await db.query("SELECT endpoint,auth_kind,status FROM api_requests WHERE key_id IS NOT NULL AND status=202")).rows;
+    assert.ok(logged.some(row=>row.endpoint==='/v1/generation/image/:model'&&row.auth_kind==='api_key'));
+    assert.ok((await db.query("SELECT 1 FROM api_requests WHERE endpoint='/v1/generation/image/:model' AND auth_kind='session' AND status=202")).rowCount);
+    assert.ok((await db.query("SELECT 1 FROM api_requests WHERE auth_kind='anonymous' AND status=401")).rowCount);
+    await db.query("UPDATE accounts SET role='admin' WHERE email=$1",[a.email]);
+    const admin=await send('GET','/admin',{cookie:a.cookie});assert.equal(admin.statusCode,200,admin.body);assert.match(admin.body,/API calls by endpoint/);
+    const filtered=await send('GET','/admin?days=all&endpoint='+encodeURIComponent('/v1/generation/image/:model')+'&account='+encodeURIComponent(a.email),{cookie:a.cookie});
+    assert.equal(filtered.statusCode,200,filtered.body);assert.match(filtered.body,/v1\/generation\/image\/:model/);
+    const k=(await db.query('SELECT k.id FROM api_keys k JOIN accounts a ON a.id=k.account_id WHERE a.email=$1',[a.email])).rows[0];
+    await send('POST','/dashboard/keys/'+k.id+'/revoke',{...origin,cookie:b.cookie});
+    assert.equal((await send('GET','/v1/generation/models',auth)).statusCode,200);
+    await send('POST','/dashboard/keys/'+k.id+'/revoke',{...origin,cookie:a.cookie});
+    assert.equal((await send('GET','/v1/generation/models',auth)).statusCode,401);
+    assert.equal((await send('POST','/logout',{...origin,cookie:a.cookie})).statusCode,303);
+    assert.equal((await send('GET','/studio',{cookie:a.cookie})).statusCode,303);
+  }finally{await app.close();}
+});

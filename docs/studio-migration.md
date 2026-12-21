@@ -1,0 +1,50 @@
+# Studio port — mandatory feature parity
+
+Upstream: [minimo-io/image-gen](https://github.com/minimo-io/image-gen), reference revision `f10191c04073be8c39f0497c97d8b80117925f88` (master inspected). Its README, AGENTS.md, DESIGN.md, studio.py, studio_db.py, runners and tests are the port reference. Respect upstream license and third-party notices on actual source import. Keep the upstream repo unchanged. The exact extracted PAGE template, design and license/notices are stored at studio/upstream-reference/ for the port; they are not served or run.
+
+**Goal:** same Studio experience and features, hosted at Fermy /studio, authenticated and account-isolated, fully powered by Fermy API. No iframe/proxy of the old Python HTTP server. No new Django or SPA. The current small screen is an integration harness, not the interface to ship.
+
+## Port sequence
+
+1. Inventory upstream HTML/JS/CSS in studio.py PAGE; split into reusable template and static files, retain layouts, controls, dialogs, gallery and keyboard/mobile interactions. Audit client-side HTML sinks and external asset provenance. Preserve design reference and original license.
+2. Enumerate all upstream API routes and payloads, create typed Fermy contracts and migrations for each capability. Implement endpoints first and adapt each original fetch call to canonical paths. Remove obsolete local host/admin operations from the ordinary user surface; replace with role-appropriate hosted behavior, not silent removal.
+3. Reuse existing model implementations as isolated providers; validate model capability, exact checkpoint, license and backend (sd.cpp, mflux, Qwen etc.). Keep provider configuration/runners server-side. Source/upstream model variants map to immutable Fermy model IDs; `mflux-flux2` is a candidate provider for `flux-2`, not identical to every FLUX.2 checkpoint.
+4. Port SQLite metadata to PostgreSQL, with explicit owner assignment and migration dry-run/import verification. Never assign all legacy data to a shared user or expose local filesystem paths. Move media to owner-checked private storage. Build tenant-aware job/asset/gallery/prompt/settings APIs and browser integration.
+5. Run existing upstream behavior tests as parity scenarios plus Fermy auth/ownership/rate/ledger tests. Run real GPU model acceptance, visual/mobile review and admin metering checks.
+
+## Mapping (canonical API contract proposal; only checked items implemented)
+
+| Upstream | Fermy | Status |
+|---|---|---|
+| /api/models, /api/model-help | GET /v1/generation/models; GET /v1/generation/models/:model | catalog only |
+| /api/generate | POST /v1/generation/image/:model | text-to-image foundation |
+| /api/jobs/:run_id, /api/status | GET /v1/generation/jobs/:id, GET /v1/generation/jobs | basic state/history; live logs/progress pending |
+| /api/estimate | POST /v1/generation/image/:model/estimate | pending |
+| /api/queue/cancel, /api/cancel, reorder, retry, dismiss, failed-generations | /v1/generation/jobs/:id/cancel, /retry, /dismiss; scoped queue/order | pending |
+| /api/generation-references/... | /v1/generation/jobs/:id/references/:index | pending |
+| /api/gallery*, /api/media/favorite, downloads | /v1/generation/gallery and owner-scoped artifact operations | pending |
+| /api/assets, /api/assets/delete | /v1/generation/assets, DELETE /v1/generation/assets/:id | pending |
+| /api/prompt-vault* | /v1/generation/prompts | pending |
+| /api/settings/notifications*, model visibility | account Studio settings | pending |
+| /api/nsfw/status, unlock, reveal, lock | authenticated media access/filter controls with per-session policy | pending |
+| /api/tools/webp/status, convert | /v1/generation/image/tools/webp | pending |
+| /api/storage, /api/system, model delete | admin-only runtime operations; never arbitrary host control from user | pending |
+
+Map legacy `w/h` to `width/height`, prompt/steps/seed to validated DTO. Expose typed per-model knobs only as supported. Reject arbitrary `extra` command-line arguments and client HF tokens; those are unacceptable on the hosted public API. Translate feature semantics, not insecure implementation details. For image editing, store validated owner-scoped asset IDs and links to generated results rather than accepting arbitrary paths or unbounded base64 in a job request.
+
+## Acceptance matrix (not yet passed)
+
+- [ ] All licensed/supported upstream models and variants, defaults, dimensions, seed behavior, reference conditioning and editing.
+- [ ] Model catalog visibility, capabilities, storage/configuration, help and provenance. Hosted admin permissions replace local machine control.
+- [ ] Live generation progress/logs, persistent queue, estimates, cancel active/waiting, reorder, retry with lower memory, dismiss and failed-job recovery; account-level limits and safe concurrency.
+- [ ] Gallery, previews, downloads, thumbnails, fullscreen, favorites, tags, collections, search/filters, variant grouping/comparison, safe bulk cleanup and media access controls.
+- [ ] Asset upload/store/delete, reusable references, tombstone/provenance, prompt vault and drafts; selected references restored safely.
+- [ ] WebP conversion limits, source support, batch ZIP/report; mini apps, light/dark/system themes.
+- [ ] Notifications (Telegram/email) scoped to account with protected credentials, safe delivery and quota.
+- [ ] Settings and permissions, sensitive-media reveal/lock/filter restrictions, private output URLs.
+- [ ] Original visual/functional parity desktop and mobile, keyboard access, responsive controls, error feedback.
+- [ ] Legacy DB/data migration with explicit owner assignment, backups, idempotence and counts; no exposure across accounts.
+- [ ] Every public generator has identical API operation through bearer key and Studio session; account attribution and job usage exactly once.
+- [ ] All upstream parity scenarios pass plus Fermy security, metering, abuse, fault/lease and real-GPU acceptance.
+
+This checklist must stay current. Do not call the port complete on the basis of a running placeholder Studio or a green unit test suite.

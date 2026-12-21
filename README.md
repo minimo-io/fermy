@@ -1,0 +1,102 @@
+# Fermy
+
+An AI-first research and inference lab. One public application, one repository, one public origin.
+
+**Status: v0.1.0 engineering foundation — NOT a public-launch release.** Authentication, API keys, metered API routes and a minimal generation integration are implemented. The existing Local Image Studio must be ported to full feature parity before launch. Its design and workflows are the reference, not the temporary integration screen.
+
+## Architecture (decided)
+
+- **Node.js 24 / TypeScript / NestJS 12 + Fastify:** one modular monolith for public pages, account/session management, API, Studio, admin, and all business rules.
+- **Handlebars + native CSS + small vanilla JS modules:** server-rendered homepage, research, dashboard, Studio and admin. No SPA/server duplication, React, Django, or separate frontend repository. Keep the original Studio UI and interaction patterns when porting.
+- **PostgreSQL 17:** account ownership, hashed keys and sessions, queue, provenance, usage and logs. SQL migrations; no runtime schema mutation.
+- **Isolated inference:** the same Node image also runs a durable job dispatcher. Python (e.g. PyTorch/Diffusers) and native model runners are private providers behind typed capability-specific contracts. No public Python API, no Python frontend. Start only providers you need.
+- **Deployment:** Docker Compose, one public port behind a TLS reverse proxy/Cloudflare; no Redis or Kubernetes requirement.
+
+```
+Browser (Fermy pages + /studio, session cookie)
+External clients (Bearer API key)
+             │
+             ▼
+   NestJS / v1 (same application services)
+  Auth + ownership → metering → typed modules
+             │
+        PostgreSQL ← job runner → private inference provider
+             │
+      /admin reports
+```
+
+## Public interface
+
+Website: `/`, `/blog`, `/blog/:slug`, `/docs`, `/docs/openapi.json`, `/signup`, `/login`, `/dashboard`, `/studio`, `/admin`, `/health`.
+
+API uses **/v1 directly**, no additional /api prefix. All non-docs API operations require a valid API key or first-party user session. Session writes require same-origin checks.
+
+| Endpoint | v0.1 |
+|---|---|
+| GET /v1/generation/models | Model catalog |
+| POST /v1/generation/image/flux-2 | Submit typed image generation job, HTTP 202 |
+| GET /v1/generation/jobs | Account jobs |
+| GET /v1/generation/jobs/:id | Job status |
+| GET /v1/generation/jobs/:id/output | Owner-only PNG output |
+| POST /v1/decision/is-spam | Explicit heuristic demonstration, not a trained model |
+| GET /v1/data/whiskys/scotland | Empty curated dataset until sourced |
+
+Reserve `/v1/generation/audio/:model`, `/v1/generation/video/:model` and `/v1/generation/text/:model` for real capability modules. Do not publish placeholder endpoints returning invented data. Model IDs identify capabilities and not arbitrary command names; maintain a validated model registry. No unversioned legacy public API.
+
+## Run locally
+
+Requirements: Node 24.x, npm, PostgreSQL 17 or Docker Compose.
+
+```sh
+cp .env.example .env
+docker compose up --build
+```
+
+Open http://localhost:3000. Sign up, then create an API key in Account. The key is displayed once. To grant administrator privileges locally, explicitly run:
+
+```sh
+docker compose exec app npm run admin:grant -- admin@example.test
+```
+
+To run directly with an isolated local PostgreSQL database, set DATABASE_URL, PUBLIC_ORIGIN and SIGNUP_ENABLED in your shell, then:
+
+```sh
+npm ci
+npm run build
+npm run migrate
+npm start
+```
+
+The site runs without model weights. No model is advertised as available when no provider is configured. Configure a private inference host according to [worker instructions](workers/python/README.md); then run `docker compose --profile inference up --build`. **Never expose the provider port publicly.** Do not use the sample DB password in production. GPU model tests are separate from CI.
+
+### API examples
+
+```sh
+export FERMY_KEY='your-key'
+curl -H "Authorization: Bearer $FERMY_KEY" http://localhost:3000/v1/generation/models
+curl -X POST http://localhost:3000/v1/generation/image/flux-2 \
+  -H "Authorization: Bearer $FERMY_KEY" \
+  -H "Content-Type: application/json" \
+  -H "Idempotency-Key: my-job-001" \
+  -d '{"prompt":"An observatory at dusk","width":768,"height":768,"steps":4}'
+# Poll /v1/generation/jobs/<id>, then download /output.
+```
+
+## Monetization from day one
+
+Calls are free, not unmetered. Each /v1 request gets a persistent admission row and request ID before execution; authorization attribution and eventual status/latency are recorded. No secrets or request bodies in request logs. Studio requests carry the authenticated account exactly like API-key requests. Job completion and an immutable usage record are written atomically. Price version is `free-v1`, charge zero, with outcome, elapsed wall-clock ms, output count and pixel-steps; these measurements are not certified GPU-time or cost. The admin sees endpoint counts, errors, incomplete calls, unique users, latency, model usage and paginated, filterable request logs. Polling and downloading are HTTP requests, not new generations.
+
+Billing must use an idempotent usage ledger and versioned price snapshots, not count all HTTP requests as inference. A provider may later report measured tokens, audio/video seconds, GPU milliseconds and other modality-specific units. Historical free jobs remain free. See [metering contract](docs/metering.md).
+
+## Agent / human workflow
+
+1. Read [AGENTS.md](AGENTS.md), identify the relevant skill and read its SKILL.md. Read the relevant module and its tests before changing code.
+2. Define the smallest complete change and its contract: route/schema, principal and ownership, meter, storage, model capability, error behavior. For Studio, consult [migration/feature parity](docs/studio-migration.md).
+3. Implement module/service first, then controller, then front; business rules must never live in the browser or provider.
+4. Add migration only when necessary; add unit/contract and real-PostgreSQL e2e tests, including cross-account denials and usage records. Preserve existing versioned contracts.
+5. Run `npm test`, `npm run test:e2e` against a disposable migrated PostgreSQL database named with a _test suffix, and Python checks if affected. Never run against production. CI checks both build and integration.
+6. Review diff, verify documentation/OpenAPI, update parity matrix, commit small changes. Use a feature branch, PR and green CI. Do not deploy or merge without authorization.
+
+## Release gates
+
+This is a starter, not a full Studio port. [Migration plan](docs/studio-migration.md) is the definition of done for Studio. Before a public launch: complete model/gallery/editing/queue parity, private artifact storage and retention, model-license and safety review, authentication lifecycle (verification/recovery), stronger abuse controls and load tests, log retention/access review, provider GPU acceptance, backups/restore and operational monitoring. The current bounded PNG result storage in PostgreSQL is intentionally temporary; use private file/object storage before serving substantial media. See [architecture](docs/architecture.md).

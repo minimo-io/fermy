@@ -1,0 +1,3 @@
+<section class="narrow"><h1>{{title}}</h1>
+<form method="post" action="{{#if signup}}/signup{{else}}/login{{/if}}"><label>Email<input type="email" name="email" required maxlength="254" autocomplete="email"></label><label>Password<input type="password" name="password" required minlength="12" maxlength="128" autocomplete="{{#if signup}}new-password{{else}}current-password{{/if}}"></label><button type="submit">{{title}}</button></form>
+{{#if signup}}<p>Already registered? <a href="/login">Sign in</a></p>{{else}}<p>New here? <a href="/signup">Create account</a></p>{{/if}}</section>
