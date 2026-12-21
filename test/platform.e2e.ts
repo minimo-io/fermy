@@ -98,6 +98,42 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET','/v1/generation/jobs/'+spokenId+'/output',foreign)).statusCode,404);
     const audioUsage=(await db.query('SELECT audio_ms,pixel_steps,charge_micros FROM inference_usage WHERE job_id=$1',[spokenId])).rows[0];
     assert.equal(Number(audioUsage.audio_ms),100);assert.equal(Number(audioUsage.pixel_steps),0);assert.equal(Number(audioUsage.charge_micros),0);
+    const assets='/v1/generation/assets';
+    const upload=await send('POST',assets,own,{name:'fixture.wav',mime:'audio/wav',base64:wav.toString('base64')});
+    assert.equal(upload.statusCode,201,upload.body);const asset=upload.json().id;
+    assert.equal((await send('GET',assets,foreign)).json().length,0);
+    assert.equal((await send('GET',assets+'/'+asset,foreign)).statusCode,404);
+    assert.equal((await send('GET',assets+'/'+asset,own)).headers['content-type'],'audio/wav');
+    assert.equal((await send('POST',assets,own,{name:'bad.wav',mime:'audio/wav',base64:'aGVsbG8='})).statusCode,400);
+    const largeWav=Buffer.concat([wav,Buffer.alloc(70000)]);
+    largeWav.writeUInt32LE(largeWav.length-8,4);largeWav.writeUInt32LE(largeWav.length-44,40);
+    const large=await send('POST',assets,own,{name:'large.wav',mime:'audio/wav',base64:largeWav.toString('base64')});
+    assert.equal(large.statusCode,201,large.body);
+    const ref=await send('POST',assets+'/from-job/'+id,own,{});assert.equal(ref.statusCode,201,ref.body);
+    process.env.ENABLE_STUDIO_MEDIA='ffmpeg-audio,whisper,ltx-video,mflux-flux2-edit';
+    const edit='/v1/generation/audio/ffmpeg-audio';
+    assert.equal((await send('POST',edit,foreign,{operation:'edit',sourceId:asset,duration:1})).statusCode,404);
+    const edited=await send('POST',edit,own,{operation:'edit',sourceId:asset,duration:1});
+    assert.equal(edited.statusCode,202,edited.body);
+    assert.equal((await send('DELETE',assets+'/'+asset,own)).statusCode,409);
+    let sentAttachment=false;
+    global.fetch=async(_url,options)=>{const data=JSON.parse(String(options?.body));sentAttachment=data.attachments[0]?.id===asset;return new Response(JSON.stringify({wav_base64:wav.toString('base64')}),{status:200});};
+    try{assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);}finally{global.fetch=oldFetch;}
+    assert.equal(sentAttachment,true);assert.equal((await send('GET','/v1/generation/jobs/'+edited.json().id+'/output',own)).statusCode,200);
+    const transcript=await send('POST','/v1/generation/audio/whisper',own,{operation:'stt',sourceId:asset});assert.equal(transcript.statusCode,202,transcript.body);
+    global.fetch=async()=>new Response(JSON.stringify({transcript:{text:'fixture',segments:[{start:0,end:1,text:'fixture'}]}}),{status:200});
+    try{assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);}finally{global.fetch=oldFetch;}
+    assert.equal((await send('GET','/v1/generation/jobs/'+transcript.json().id+'/output',own)).json().text,'fixture');
+    const video=await send('POST','/v1/generation/video/ltx-video',own,{operation:'i2v',text:'move',sourceId:ref.json().id});assert.equal(video.statusCode,202,video.body);
+    const mp4=Buffer.from('00000018667479706d703432000000006d703432','hex').toString('base64');
+    global.fetch=async()=>new Response(JSON.stringify({mp4_base64:mp4,video_ms:1000}),{status:200});
+    try{assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);}finally{global.fetch=oldFetch;}
+    assert.equal((await send('GET','/v1/generation/jobs/'+video.json().id+'/output',own)).headers['content-type'],'video/mp4');
+    assert.equal(Number((await db.query('SELECT video_ms FROM inference_usage WHERE job_id=$1',[video.json().id])).rows[0].video_ms),1000);
+    const imageEdit=await send('POST','/v1/generation/image/mflux-flux2-edit',own,{prompt:'edit',referenceIds:[ref.json().id]});assert.equal(imageEdit.statusCode,202,imageEdit.body);
+    assert.equal((await send('POST','/v1/generation/jobs/'+imageEdit.json().id+'/cancel',own,{})).statusCode,200);
+    assert.equal((await send('DELETE',assets+'/'+asset,own)).statusCode,200);
+    delete process.env.ENABLE_STUDIO_MEDIA;
     delete process.env.ENABLE_MFLUX_FLUX2;
     const mflux='/v1/generation/image/mflux-flux2';
     assert.equal((await send('POST',mflux,auth,{prompt:'Test mflux'})).statusCode,503);

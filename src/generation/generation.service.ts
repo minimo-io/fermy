@@ -2,11 +2,15 @@ import { BadRequestException, ConflictException, Injectable, NotFoundException, 
 import { Db } from '../db/db.module';
 import { workerConfig } from '../config';
 import { digest } from '../auth/crypto';
+import { MediaInput } from './media.dto';
+import { mediaModels, mediaEnabled } from './media-catalog';
 import { ImageInput, SpeechInput } from './generation.dto';
 
-export const models = () => [
+export const models = ():Array<{id:string;modality:string;available:boolean;capabilities:string[];defaults:{width?:number;height?:number;steps?:number;speedPercent?:number};checkpoint?:string|null}> => [
   {id:'flux-2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_FLUX2_CUDA!=='false',capabilities:['text-to-image'],defaults:{width:768,height:768,steps:4}},
-  {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image'],defaults:{width:1024,height:1024,steps:4}},
+  {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image','image-to-image'],defaults:{width:1024,height:1024,steps:4}},
+  {id:'mflux-flux2-edit',modality:'image',available:!!workerConfig()&&mediaEnabled('mflux-flux2-edit'),capabilities:['image-edit'],defaults:{width:768,height:768,steps:4}},
+  ...mediaModels.map(m=>({id:m.id,modality:m.modality,available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.operations,checkpoint:m.checkpoint,defaults:{}})),
   {id:'macos-speech',modality:'audio',available:!!workerConfig()&&process.env.ENABLE_MACOS_SPEECH==='true',capabilities:['text-to-speech'],defaults:{speedPercent:100}},
 ];
 @Injectable()
@@ -17,7 +21,8 @@ export class GenerationService {
     if(!entry)throw new NotFoundException('Unknown image model');
     if(!entry.available)throw new ServiceUnavailableException('Inference worker not configured');
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
-    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??4,seed:body.seed??null};
+    const refs=body.referenceIds??[];if((model==='mflux-flux2-edit'&&!refs.length)||(model==='mflux-flux2'&&refs.length>1)||(model==='flux-2'&&refs.length))throw new BadRequestException('Invalid reference count for model');
+    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.75}:{})};
     return this.admit(owner,requestId,'image',model,input,key);
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){
@@ -27,12 +32,34 @@ export class GenerationService {
     if(body.voice!=null&&!/^[A-Za-z][A-Za-z0-9 _()-]{0,59}$/.test(body.voice))throw new BadRequestException('Invalid voice name');
     return this.admit(owner,requestId,'audio',model,{text:body.text.trim(),voice:body.voice??'Samantha',speedPercent:body.speedPercent??100},key);
   }
-  private async admit(owner:string,requestId:string|undefined,modality:string,model:string,input:object,key?:string){
+  async submitMedia(owner:string,requestId:string|undefined,modality:string,model:string,body:MediaInput,key?:string){
+    const entry=mediaModels.find(m=>m.id===model&&m.modality===modality);
+    if(!entry)throw new NotFoundException('Unknown media model');
+    if(!entry.operations.includes(body.operation))throw new BadRequestException('Operation not supported by this model');
+    if(!workerConfig()||!mediaEnabled(model))throw new ServiceUnavailableException('Media provider not configured');
+    const text=body.text?.trim()??'',ref=body.referenceText?.trim()??'';
+    if(['tts','clone','music','i2v','t2v'].includes(body.operation)&&!text)throw new BadRequestException('Text is required');
+    if(['stt','clone','edit','i2v'].includes(body.operation)&&!body.sourceId)throw new BadRequestException('Source asset is required');
+    if(body.operation==='clone'&&!ref)throw new BadRequestException('Reference transcript required');
+    if(body.soundtrackId&&(modality!=='video'||body.operation!=='edit'||body.mute))throw new BadRequestException('Soundtrack only supported for unmuted video editing');
+    const frames=body.frames??25;if((frames-1)%8)throw new BadRequestException('Frames must be 8n+1');
+    const duration=body.duration??5;if(body.operation==='music'&&duration>30)throw new BadRequestException('Music duration maximum is 30 seconds');
+    const voice=body.voice??'af_heart',language=body.language??'a';if(!/^[A-Za-z][A-Za-z0-9 _()-]{0,59}$/.test(voice)||! /^[A-Za-z0-9_-]{1,20}$/.test(language))throw new BadRequestException('Invalid voice or language');
+    const input={operation:body.operation,text,referenceText:ref,voice,language,speed:body.speed??1,start:body.start??0,duration,volume:body.volume??1,normalize:body.normalize??false,mute:body.mute??false,seed:body.seed??0,steps:body.steps??20,width:body.width??256,height:body.height??256,frames,fps:body.fps??24,...(body.sourceId?{sourceId:body.sourceId}:{}),...(body.soundtrackId?{soundtrackId:body.soundtrackId}:{})};
+    return this.admit(owner,requestId,modality,model,input,key);
+  }
+  private async admit(owner:string,requestId:string|undefined,modality:string,model:string,input:Record<string,unknown>,key?:string){
     if(key && !/^[A-Za-z0-9_-]{1,128}$/.test(key)) throw new BadRequestException('Invalid Idempotency-Key');
     const hash=digest(JSON.stringify(input));
     const conn=await this.db.connect();
     try {
       await conn.query('BEGIN');
+      await conn.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE',[owner]);
+      const references:Array<[unknown,string]>=[];
+      if(Array.isArray(input.referenceIds))for(const id of input.referenceIds)references.push([id,'image']);
+      if(input.sourceId)references.push([input.sourceId,input.operation==='i2v'?'image':modality]);
+      if(input.soundtrackId)references.push([input.soundtrackId,'audio']);
+      let referenceBytes=0;for(const [id,kind] of references){const r=await conn.query('SELECT octet_length(content) AS bytes FROM studio_assets WHERE account_id=$1 AND id=$2 AND mime LIKE $3',[owner,id,kind+'/%']);if(!r.rowCount)throw new NotFoundException('Reference asset not found or wrong media type');referenceBytes+=Number(r.rows[0].bytes);}if(referenceBytes>40*1024*1024)throw new BadRequestException('References exceed 40 MiB');
       // Bound global queue admission and per-account limits in one transaction.
       await conn.query('SELECT pg_advisory_xact_lock(6912031)');
       let job=key ? (await conn.query('SELECT id,status,modality,model,input_hash FROM generation_jobs WHERE account_id=$1 AND idempotency_key=$2',[owner,key])).rows[0] : undefined;
@@ -50,18 +77,18 @@ export class GenerationService {
     } catch(e) { await conn.query('ROLLBACK'); throw e; } finally { conn.release(); }
   }
   async status(owner:string,id:string) {
-    const row=(await this.db.query('SELECT id,status,modality,model,error,created_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND id=$2',[owner,id])).rows[0];
+    const row=(await this.db.query('SELECT id,status,modality,model,error,progress,cancel_requested_at,created_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND id=$2',[owner,id])).rows[0];
     if(!row) throw new NotFoundException('Job not found');
     return {...row,output:row.has_output?'/v1/generation/jobs/'+id+'/output':null};
   }
   async output(owner:string,id:string) {
     const row=(await this.db.query("SELECT modality,result FROM generation_jobs WHERE account_id=$1 AND id=$2 AND status='succeeded'",[owner,id])).rows[0];
-    const audio=row?.modality==='audio';
-    const encoded=audio?row?.result?.wav_base64:row?.result?.png_base64;
+    if(row?.result?.transcript)return {type:'application/json',bytes:Buffer.from(JSON.stringify(row.result.transcript))};
+    const encoded=row?.result?.wav_base64??row?.result?.mp4_base64??row?.result?.png_base64;
     if(!encoded)throw new NotFoundException('Output not found');
-    return {type:audio?'audio/wav':'image/png',bytes:Buffer.from(encoded,'base64')};
+    return {type:row.result.wav_base64?'audio/wav':row.result.mp4_base64?'video/mp4':'image/png',bytes:Buffer.from(encoded,'base64')};
   }
   async history(owner:string) {
-    return (await this.db.query("SELECT id,status,modality,model,input,error,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner])).rows;
+    return (await this.db.query("SELECT id,status,modality,model,input,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner])).rows;
   }
 }

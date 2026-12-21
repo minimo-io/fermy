@@ -6,6 +6,9 @@ import json
 import os
 import secrets
 import threading
+import signal
+import sys
+import uuid
 import platform
 import re
 import shutil
@@ -13,6 +16,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from media_adapter import MODELS, run_media, mflux_references
 
 TOKEN = os.environ["INFERENCE_WORKER_TOKEN"]
 if len(TOKEN) < 32:
@@ -20,13 +24,15 @@ if len(TOKEN) < 32:
 MODEL_PATH = os.environ.get("FLUX2_MODEL_PATH")  # approved local FLUX.2 Klein snapshot
 LOCK = threading.Lock()
 PIPELINE = None
+ACTIVE = {}
+ACTIVE_LOCK = threading.Lock()
 
 
 def validate(body):
-    if not isinstance(body, dict) or body.get("modality") != "image" or body.get("model") not in ("flux-2", "mflux-flux2"):
+    if not isinstance(body, dict) or body.get("modality") != "image" or body.get("model") not in ("flux-2", "mflux-flux2", "mflux-flux2-edit"):
         raise ValueError("Unknown model")
     data = body.get("input")
-    if not isinstance(data, dict) or set(data) != {"prompt", "width", "height", "steps", "seed"}:
+    if not isinstance(data, dict) or not {"prompt", "width", "height", "steps", "seed"} <= set(data) or set(data)-{"prompt","width","height","steps","seed","referenceIds","strength"}:
         raise ValueError("Invalid input")
     if not isinstance(data["prompt"], str) or not 1 <= len(data["prompt"].strip()) <= 4000:
         raise ValueError("Invalid prompt")
@@ -129,43 +135,99 @@ def infer(data):
     return {"png_base64": encoded}
 
 
+def execute(body):
+    speech = body.get("modality") == "audio" and body.get("model") == "macos-speech"
+    media = body.get("model") in MODELS
+    data = body["input"] if media else validate_speech(body) if speech else validate(body)
+    return run_media(body) if media else infer_speech(data) if speech else mflux_references(body,data) if body["model"]=="mflux-flux2-edit" or data.get("referenceIds") else infer_mflux(data) if body["model"]=="mflux-flux2" else infer(data)
+
+
+def stop_process(proc):
+    if proc.poll() is None:
+        try: os.killpg(proc.pid,signal.SIGTERM)
+        except ProcessLookupError: pass
+        try: proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(proc.pid,signal.SIGKILL)
+            except ProcessLookupError: pass
+            proc.wait()
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_args):
         pass
 
     def respond(self, code, body):
         payload = json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError,ConnectionResetError):
+            pass
+
+    def authorized(self):
+        return hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode())
+
+    def job_route(self, cancel=False):
+        if not self.authorized(): return self.respond(401,{"error":"unauthorized"})
+        match=re.fullmatch(r"/jobs/([0-9a-f-]{36})"+(r"/cancel" if cancel else ""),self.path)
+        if not match: return self.respond(404,{"error":"not found"})
+        with ACTIVE_LOCK:
+            entry=ACTIVE.get(match[1])
+            if not entry: return self.respond(404,{"error":"not found"})
+            proc,progress=entry
+            if cancel:
+                stop_process(proc)
+                return self.respond(200,{"status":"cancelled"})
+            try: state=json.loads(progress.read_text())
+            except (OSError,ValueError): state={"stage":"running"}
+        return self.respond(200,state)
+
+    def do_GET(self): return self.job_route()
 
     def do_POST(self):
-        if self.path != "/infer":
-            return self.respond(404, {"error": "not found"})
-        if not hmac.compare_digest(self.headers.get("Authorization", "").encode(), ("Bearer " + TOKEN).encode()):
-            return self.respond(401, {"error": "unauthorized"})
+        if self.path.startswith("/jobs/"): return self.job_route(True)
+        if self.path != "/infer": return self.respond(404, {"error": "not found"})
+        if not self.authorized(): return self.respond(401, {"error": "unauthorized"})
         try:
-            size = int(self.headers.get("Content-Length", "0"))
-            if not 0 < size <= 65536:
-                raise ValueError("Body too large")
-            body = json.loads(self.rfile.read(size))
-            speech = isinstance(body, dict) and body.get("modality") == "audio" and body.get("model") == "macos-speech"
-            data = validate_speech(body) if speech else validate(body)
-        except (ValueError, TypeError, KeyError):
-            return self.respond(400, {"error": "invalid input"})
-        if not LOCK.acquire(blocking=False):
-            return self.respond(429, {"error": "worker busy"})
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=57*1024*1024: raise ValueError("Body too large")
+            body=json.loads(self.rfile.read(size));job_id=str(uuid.UUID(body["job_id"]))
+            if job_id!=body["job_id"]: raise ValueError("Invalid ID")
+            if body.get("model") not in MODELS:
+                if body.get("model")=="macos-speech": validate_speech(body)
+                else: validate(body)
+        except (ValueError,TypeError,KeyError): return self.respond(400,{"error":"invalid input"})
+        if not LOCK.acquire(blocking=False): return self.respond(429,{"error":"worker busy"})
         try:
-            result = infer_speech(data) if speech else infer_mflux(data) if body["model"] == "mflux-flux2" else infer(data)
-        except Exception:
-            return self.respond(503, {"error": "inference unavailable"})
-        finally:
-            LOCK.release()
-        return self.respond(200, result)
+            with tempfile.TemporaryDirectory(prefix="fermy-job-") as tmp:
+                work=Path(tmp);request=work/"request.json";result=work/"result.json";progress=work/"progress.json"
+                request.write_text(json.dumps(body))
+                progress.write_text('{"stage":"preparing"}')
+                env={**os.environ,"FERMY_PROGRESS_PATH":str(progress)}
+                proc=subprocess.Popen([sys.executable,str(Path(__file__).resolve()),"--job",str(request),str(result)],env=env,start_new_session=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                with ACTIVE_LOCK: ACTIVE[job_id]=(proc,progress)
+                try:
+                    if proc.wait(timeout=570)!=0: return self.respond(503,{"error":"inference interrupted or failed"})
+                    if result.stat().st_size>29*1024*1024: raise ValueError("Output too large")
+                    return self.respond(200,json.loads(result.read_text()))
+                finally:
+                    stop_process(proc)
+                    with ACTIVE_LOCK: ACTIVE.pop(job_id,None)
+        except Exception: return self.respond(503,{"error":"inference unavailable"})
+        finally: LOCK.release()
 
 
 if __name__ == "__main__":
-    server = ThreadingHTTPServer((os.environ.get("WORKER_HOST", "127.0.0.1"), int(os.environ.get("WORKER_PORT", "8091"))), Handler)
-    server.serve_forever()
+    if len(sys.argv)==4 and sys.argv[1]=="--job":
+        progress=Path(os.environ["FERMY_PROGRESS_PATH"])
+        progress.write_text('{"stage":"running"}')
+        output=execute(json.loads(Path(sys.argv[2]).read_text()))
+        progress.write_text('{"stage":"saving"}')
+        Path(sys.argv[3]).write_text(json.dumps(output))
+    else:
+        server=ThreadingHTTPServer((os.environ.get("WORKER_HOST","127.0.0.1"),int(os.environ.get("WORKER_PORT","8091"))),Handler)
+        server.serve_forever()

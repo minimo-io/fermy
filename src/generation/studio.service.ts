@@ -19,7 +19,7 @@ export class StudioService {
   }
   async cancel(owner:string,id:string){
     const row=(await this.db.query("UPDATE generation_jobs SET status='cancelled',finished_at=now() WHERE account_id=$1 AND id=$2 AND status='queued' RETURNING id,status",[owner,id])).rows[0];
-    if(!row){await this.generation.status(owner,id);throw new ConflictException('Only waiting jobs can be cancelled');}return row;
+    if(row)return row;const active=(await this.db.query("UPDATE generation_jobs SET cancel_requested_at=COALESCE(cancel_requested_at,now()) WHERE account_id=$1 AND id=$2 AND status='running' RETURNING id,status,cancel_requested_at",[owner,id])).rows[0];if(active)return active;await this.generation.status(owner,id);throw new ConflictException('Job is no longer active');
   }
   async reorder(owner:string,body:QueueOrder){
     const conn=await this.db.connect();try{
@@ -37,7 +37,7 @@ export class StudioService {
     const row=(await this.db.query("SELECT modality,model,input,status FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
     if(!row)throw new NotFoundException('Job not found');
     if(!['failed','cancelled'].includes(row.status))throw new ConflictException('Only failed or cancelled jobs can be retried');
-    if(row.modality==='audio'){if(body.lite)throw new BadRequestException('Lite retry is only supported for images');return this.generation.submitSpeech(owner,requestId,row.model,row.input,key);}
+    if(row.modality!=='image'){if(body.lite)throw new BadRequestException('Lite retry is only supported for images');return row.model==='macos-speech'?this.generation.submitSpeech(owner,requestId,row.model,row.input,key):this.generation.submitMedia(owner,requestId,row.modality,row.model,row.input,key);}
     const input={...row.input};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);}
     return this.generation.submit(owner,requestId,row.model,input,key);
   }

@@ -36,6 +36,11 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 | GET /v1/generation/models | Model catalog |
 | POST /v1/generation/image/flux-2 | Submit typed image generation job, HTTP 202 |
 | POST /v1/generation/image/mflux-flux2 | Upstream mflux FLUX.2 text-to-image (opt-in) |
+| POST /v1/generation/video/:model | LTX text/image-to-video and FFmpeg editing (opt-in) |
+| POST /v1/generation/audio/:model | Kokoro, Qwen3-TTS, Whisper, Parakeet, Stable Audio and FFmpeg (opt-in) |
+| GET, POST /v1/generation/assets | List and upload private source media |
+| GET, DELETE /v1/generation/assets/:id | Download or delete an owned asset |
+| POST /v1/generation/assets/from-job/:id | Reuse a generated output as an asset |
 | POST /v1/generation/audio/macos-speech | Submit speech job (opt-in private macOS provider) |
 | GET /v1/generation/jobs | Account jobs |
 | GET /v1/generation/jobs/:id | Job status |
@@ -51,7 +56,7 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 | POST /v1/decision/is-spam | Explicit heuristic demonstration, not a trained model |
 | GET /v1/data/whiskys/scotland | Empty curated dataset until sourced |
 
-Reserve additional models under `/v1/generation/audio/:model`, and reserve `/v1/generation/video/:model` and `/v1/generation/text/:model` for real capability modules. Do not publish placeholder endpoints returning invented data. Model IDs identify capabilities and not arbitrary command names; maintain a validated model registry. No unversioned legacy public API.
+Reserve additional models under generation routes and reserve `/v1/generation/text/:model` for real capability modules. Do not publish placeholder endpoints returning invented data. Model IDs identify capabilities and not arbitrary command names; maintain a validated model registry. No unversioned legacy public API.
 
 ## Run locally
 

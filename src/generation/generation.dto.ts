@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsInt, IsOptional, IsString, Length, Max, Min, IsDivisibleBy } from 'class-validator';
+import { IsInt, IsOptional, IsString, Length, Max, Min, IsDivisibleBy, IsUUID, IsArray, ArrayMaxSize, ArrayUnique, IsNumber } from 'class-validator';
 export class ImageInput {
   @ApiProperty({minLength:1,maxLength:4000,example:'An astronomical observatory under a clear sky'})
   @IsString() @Length(1,4000) prompt!:string;
@@ -11,6 +11,8 @@ export class ImageInput {
   @IsOptional() @IsInt() @Min(1) @Max(30) steps?:number;
   @ApiPropertyOptional({minimum:0,maximum:2147483647})
   @IsOptional() @IsInt() @Min(0) @Max(2147483647) seed?:number;
+  @ApiPropertyOptional({type:[String],maxItems:4}) @IsOptional() @IsArray() @ArrayMaxSize(4) @ArrayUnique() @IsUUID('4',{each:true}) referenceIds?:string[];
+  @ApiPropertyOptional({minimum:0,maximum:1}) @IsOptional() @IsNumber() @Min(0) @Max(1) strength?:number;
 }
 export class JobReceipt {
   @ApiProperty() id!:string;
