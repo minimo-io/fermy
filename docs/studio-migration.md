@@ -2,7 +2,7 @@
 
 Upstream: [minimo-io/image-gen](https://github.com/minimo-io/image-gen), reference revision `f10191c04073be8c39f0497c97d8b80117925f88` (master inspected). Its README, AGENTS.md, DESIGN.md, studio.py, studio_db.py, runners and tests are the port reference. Respect upstream license and third-party notices on actual source import. Keep the upstream repo unchanged. The exact extracted PAGE template, design and license/notices are stored at studio/upstream-reference/ for the port; they are not served or run.
 
-**Goal:** same Studio experience and features, hosted at Fermy /studio, authenticated and account-isolated, fully powered by Fermy API. No iframe/proxy of the old Python HTTP server. No new Django or SPA. The current small screen is an integration harness, not the interface to ship.
+**Goal:** same Studio experience and features, hosted at Fermy /studio, authenticated and account-isolated, fully powered by Fermy API. No iframe/proxy of the old Python HTTP server. No new Django or SPA. The Studio is a native Fermy template with monochrome styling and a shared API.
 
 ## Port sequence
 
@@ -16,19 +16,19 @@ Upstream: [minimo-io/image-gen](https://github.com/minimo-io/image-gen), referen
 
 | Upstream | Fermy | Status |
 |---|---|---|
-| /api/models, /api/model-help | GET /v1/generation/models; GET /v1/generation/models/:model | catalog only |
-| /api/generate | POST /v1/generation/image/:model | text-to-image foundation |
-| /api/jobs/:run_id, /api/status | GET /v1/generation/jobs/:id, GET /v1/generation/jobs | basic state/history; live logs/progress pending |
-| /api/estimate | POST /v1/generation/image/:model/estimate | pending |
-| /api/queue/cancel, /api/cancel, reorder, retry, dismiss, failed-generations | /v1/generation/jobs/:id/cancel, /retry, /dismiss; scoped queue/order | pending |
-| /api/generation-references/... | /v1/generation/jobs/:id/references/:index | pending |
-| /api/gallery*, /api/media/favorite, downloads | /v1/generation/gallery and owner-scoped artifact operations | pending |
-| /api/assets, /api/assets/delete | /v1/generation/assets, DELETE /v1/generation/assets/:id | pending |
-| /api/prompt-vault* | /v1/generation/prompts | pending |
-| /api/settings/notifications*, model visibility | account Studio settings | pending |
-| /api/nsfw/status, unlock, reveal, lock | authenticated media access/filter controls with per-session policy | pending |
-| /api/tools/webp/status, convert | /v1/generation/image/tools/webp | pending |
-| /api/storage, /api/system, model delete | admin-only runtime operations; never arbitrary host control from user | pending |
+| Model catalog, help | /v1/generation/models | implemented; host-dependent weights |
+| Image, audio, video generation | /v1/generation/{modality}/{model} | implemented adapters; hardware acceptance pending |
+| Job status and estimates | /v1/generation/jobs, /models/:model/estimate | implemented |
+| Queue cancel, reorder, retry, dismiss | /v1/generation/jobs | implemented |
+| Generation references | /v1/generation/jobs/:id/references | implemented |
+| Gallery, favorites, downloads | /v1/generation/gallery | implemented |
+| Assets | /v1/generation/assets | implemented |
+| Prompt vault | /v1/generation/prompts | implemented |
+| Settings, visibility | /v1/generation/settings | implemented; browser notifications only |
+| Sensitive media lock/unlock | /v1/generation/sensitive | implemented |
+| WebP utility | /studio tools | browser batch conversion and ZIP implemented |
+| Agent interface | /v1/mcp | implemented |
+| System/storage | /v1/generation/admin/runtime | read-only admin status; install/delete remains operator-managed |
 
 Map legacy `w/h` to `width/height`, prompt/steps/seed to validated DTO. Expose typed per-model knobs only as supported. Reject arbitrary `extra` command-line arguments and client HF tokens; those are unacceptable on the hosted public API. Translate feature semantics, not insecure implementation details. For image editing, store validated owner-scoped asset IDs and links to generated results rather than accepting arbitrary paths or unbounded base64 in a job request.
 
@@ -66,3 +66,7 @@ Added account-persisted theme and model visibility, browser notifications, featu
 
 ### Agent interface
 The stateless JSON-RPC MCP endpoint is `POST /v1/mcp`. Use the account API key as a Bearer token. It supports initialize, ping, tools/list and tools/call. It uses the same validated, metered queue, ownership and sensitive-media checks as the REST API. Job reference listing and downloads use private owner-scoped asset routes. The browser does not require MCP or a separate server.
+
+WebP utility now supports a batch ZIP download and per-file/total result reporting, with bounded input/output and no upload of private images to the server.
+
+Admin runtime status is available in Studio settings for administrator sessions only. It reports private runtime platform, available scratch disk, active jobs and configured local checkpoints without exposing filesystem paths or credentials. Model installation/deletion remains operator-managed.

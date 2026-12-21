@@ -187,7 +187,21 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError,ValueError): state={"stage":"running"}
         return self.respond(200,state)
 
-    def do_GET(self): return self.job_route()
+    def do_GET(self):
+        if self.path != "/management/status": return self.job_route()
+        if not self.authorized(): return self.respond(401,{"error":"unauthorized"})
+        names={"flux-2":"FLUX2_MODEL_PATH","mflux-flux2":"MFLUX_FLUX2_MODEL_PATH","mflux-flux2-edit":"MFLUX_FLUX2_MODEL_PATH"}
+        names.update({name:"STUDIO_MODEL_"+name.upper().replace("-","_") for name in (*MODELS,*IMAGE_MODELS)})
+        configured=[]
+        for name,var in names.items():
+            if name.startswith("ffmpeg-"): ready=bool(shutil.which("ffmpeg"))
+            else:
+                value=os.environ.get(var)
+                ready=bool(value and Path(value).exists())
+            configured.append({"id":name,"local_checkpoint":ready})
+        usage=shutil.disk_usage(os.environ.get("TMPDIR",tempfile.gettempdir()))
+        with ACTIVE_LOCK: active=len(ACTIVE)
+        return self.respond(200,{"platform":platform.system(),"architecture":platform.machine(),"cpu_count":os.cpu_count(),"active":active,"scratch_total_bytes":usage.total,"scratch_free_bytes":usage.free,"models":configured})
 
     def do_POST(self):
         if self.path.startswith("/jobs/"): return self.job_route(True)

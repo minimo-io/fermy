@@ -8,7 +8,8 @@ import { MediaService } from './media.service';
 import { AssetInput, MediaInput } from './media.dto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
+import { workerConfig } from '../config';
 import { PreferencesService } from './preferences.service';
 import { StudioService } from './studio.service';
 import { StudioMcpController } from './studio-mcp.controller';
@@ -37,7 +38,8 @@ class GenerationController {
   @Delete('assets/:id') deleteAsset(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.media.remove(req.principal!.id,id);}
   @Get('models/:model') modelHelp(@Param('model') model:string){const result=models().find(m=>m.id===model);if(!result)throw new BadRequestException('Unknown model');return result;}
   @Get('models/:model/estimate') estimate(@Req() req:LabRequest,@Param('model') model:string){return this.generation.estimate(req.principal!.id,model);}
-  @Get('settings') async settings(@Req() req:LabRequest){return {...await this.preferences.read(req.principal!.id),unlocked:await this.preferences.unlocked(req)};}
+  @Get('settings') async settings(@Req() req:LabRequest){return {...await this.preferences.read(req.principal!.id),unlocked:await this.preferences.unlocked(req),admin:req.principal!.role==='admin'&&req.authKind==='session'};}
+  @Get('admin/runtime') async runtime(@Req() req:LabRequest){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');const config=workerConfig();if(!config)return {configured:false};try{const response=await fetch(config.url+'/management/status',{headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error();return {configured:true,runtime:await response.json()};}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}}
   @Patch('settings') settingsUpdate(@Req() req:LabRequest,@Body() body:PreferencesInput){return this.preferences.update(req.principal!.id,body);}
   @Post('sensitive/unlock') @HttpCode(200) unlock(@Req() req:LabRequest,@Body() body:UnlockInput){return this.preferences.unlock(req,body.password);}
   @Post('sensitive/lock') @HttpCode(200) lock(@Req() req:LabRequest){return this.preferences.lock(req);}
