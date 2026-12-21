@@ -34,3 +34,11 @@ jobs:
       - run: npm run migrate && npm run migrate
       - run: npm run test:e2e
       - run: python3 -m py_compile workers/python/server.py
+      - name: Browser smoke and UI captures
+        run: node scripts/capture-ui.mjs
+      - name: Upload UI captures
+        uses: actions/upload-artifact@v4
+        with:
+          name: fermy-ui-captures
+          path: screenshots/*.png
+          if-no-files-found: error
