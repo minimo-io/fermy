@@ -26,12 +26,12 @@ export async function createApp(){
   fastify.addHook('onRequest',async(req,reply)=>{
     reply.header('X-Content-Type-Options','nosniff').header('Referrer-Policy','same-origin').header('X-Frame-Options','DENY');
     if(!req.url.startsWith('/assets/'))reply.header('Cache-Control','private, no-store');
-    if(!req.url.startsWith('/docs'))reply.header('Content-Security-Policy',"default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
+    if(!req.url.startsWith('/docs/swagger'))reply.header('Content-Security-Policy',"default-src 'self'; img-src 'self' blob: data:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'");
   });
   await app.register(fastifyStatic,{root:join(process.cwd(),'public'),prefix:'/assets/'});
   await app.register(fastifyView,{engine:{handlebars:Handlebars},root:join(process.cwd(),'views'),layout:'layout.hbs'});
   const spec=SwaggerModule.createDocument(app,new DocumentBuilder().setTitle('Fermy API').setDescription('Generation, decision and data. Authenticate with an API key or a same-origin session.').setVersion('1').addBearerAuth().build());
-  SwaggerModule.setup('docs',app,spec,{jsonDocumentUrl:'/docs/openapi.json',swaggerOptions:{persistAuthorization:false}});
+  SwaggerModule.setup('docs/swagger',app,spec,{jsonDocumentUrl:'/docs/openapi.json',swaggerOptions:{persistAuthorization:false}});
   await app.init();
   return app;
 }

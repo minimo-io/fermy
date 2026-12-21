@@ -27,7 +27,9 @@ External clients (Bearer API key)
 
 ## Public interface
 
-Website: `/`, `/blog`, `/blog/:slug`, `/docs`, `/docs/openapi.json`, `/signup`, `/login`, `/dashboard`, `/studio`, `/admin`, `/health`.
+Website: `/`, `/blog`, `/blog/:slug`, `/docs`, `/docs/openapi.json`, `/docs/swagger`, `/signup`, `/login`, `/dashboard`, `/studio`, `/admin`, `/health`.
+
+The developer reference at `/docs` is generated from the live OpenAPI document, with searchable operations, request fields, response definitions and copyable cURL, JavaScript and Python examples. Interactive Swagger remains at `/docs/swagger`.
 
 API uses **/v1 directly**, no additional /api prefix. All non-docs API operations require a valid API key or first-party user session. Session writes require same-origin checks.
 

@@ -25,6 +25,7 @@ class WebController{
   private async requireUser(req:FastifyRequest){const user=await this.actor(req);if(!user)throw new UnauthorizedException('Sign in required');return user;}
   private async page(reply:FastifyReply,template:string,context:Record<string,unknown>={}){return reply.type('text/html; charset=utf-8').send(await reply.viewAsync(template+'.hbs',context));}
   @Get() async home(@Req() req:FastifyRequest,@Res() reply:FastifyReply){return this.page(reply,'home',{title:'Fermy',user:await this.actor(req)});}
+  @Get('docs') async docs(@Req() req:FastifyRequest,@Res() reply:FastifyReply){return this.page(reply,'docs',{title:'API reference',user:await this.actor(req)});}
   @Get('health') async health(){await this.db.query('SELECT 1');return {status:'ok'};}
   @Get('signup') signup(@Res() reply:FastifyReply){return this.page(reply,'auth',{title:'Create account',signup:true});}
   @Get('login') login(@Res() reply:FastifyReply){return this.page(reply,'auth',{title:'Sign in',signup:false});}
@@ -67,12 +68,7 @@ class WebController{
   @Get('blog/:slug') async article(@Req() req:FastifyRequest,@Res() reply:FastifyReply,@Param('slug') slug:string){
     if(!/^[a-z0-9-]+$/.test(slug))throw new NotFoundException();
     let source:string;try{source=await readFile(join('content/blog',slug+'.md'),'utf8');}catch{throw new NotFoundException('Article not found');}
-    const html=await marked.parse(source);
-    const article=sanitizeHtml(html,{
-      allowedTags:[...sanitizeHtml.defaults.allowedTags,'img'],
-      allowedAttributes:{...sanitizeHtml.defaults.allowedAttributes,img:['src','alt','title','width','height','loading']}
-    });
-    return this.page(reply,'article',{title:slug.replaceAll('-',' '),user:await this.actor(req),article});
+    return this.page(reply,'article',{title:slug.replaceAll('-',' '),user:await this.actor(req),article:sanitizeHtml(await marked.parse(source))});
   }
   @Get('admin') async admin(@Req() req:FastifyRequest,@Res() reply:FastifyReply,@Query() query:ReportQuery){
     const user=await this.requireUser(req);if(user.role!=='admin')throw new ForbiddenException();noStore(reply);
