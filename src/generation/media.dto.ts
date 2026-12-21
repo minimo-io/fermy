@@ -27,3 +27,5 @@ export class MediaInput {
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(9) @Max(121) frames?:number;
   @ApiPropertyOptional() @IsOptional() @IsInt() @Min(8) @Max(30) fps?:number;
 }
+
+export class AssetFavoriteInput { @ApiProperty() @IsBoolean() favorite!:boolean; }

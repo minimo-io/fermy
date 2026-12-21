@@ -5,7 +5,7 @@ import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
 import { ImageInput, JobReceipt, SpeechInput } from './generation.dto';
 import { GenerationService, models } from './generation.service';
 import { MediaService } from './media.service';
-import { AssetInput, MediaInput } from './media.dto';
+import { AssetInput, AssetFavoriteInput, MediaInput } from './media.dto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
@@ -35,6 +35,7 @@ class GenerationController {
   @Post('assets') asset(@Req() req:LabRequest,@Body() body:AssetInput){return this.media.upload(req.principal!.id,body);}
   @Post('assets/from-job/:id') async fromJob(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){await this.preferences.assertJob(req,id);return this.media.fromJob(req.principal!.id,id);}
   @Get('assets/:id') async assetOutput(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Res() reply:FastifyReply){await this.preferences.assertAsset(req,id);const a=await this.media.get(req.principal!.id,id);return reply.type(a.mime).header('X-Content-Type-Options','nosniff').send(a.content);}
+  @Patch('assets/:id/favorite') async favoriteAsset(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:AssetFavoriteInput){await this.preferences.assertAsset(req,id);return this.media.favorite(req.principal!.id,id,body.favorite);}
   @Delete('assets/:id') deleteAsset(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.media.remove(req.principal!.id,id);}
   @Get('models/:model') modelHelp(@Param('model') model:string){const result=models().find(m=>m.id===model);if(!result)throw new BadRequestException('Unknown model');return result;}
   @Get('models/:model/estimate') estimate(@Req() req:LabRequest,@Param('model') model:string){return this.generation.estimate(req.principal!.id,model);}

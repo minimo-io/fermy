@@ -105,6 +105,10 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET',assets,foreign)).json().length,0);
     assert.equal((await send('GET',assets+'/'+asset,foreign)).statusCode,404);
     assert.equal((await send('GET',assets+'/'+asset,own)).headers['content-type'],'audio/wav');
+    assert.equal((await send('PATCH',assets+'/'+asset+'/favorite',foreign,{favorite:true})).statusCode,404);
+    assert.equal((await send('PATCH',assets+'/'+asset+'/favorite',own,{favorite:true})).statusCode,200);
+    assert.equal((await send('DELETE',assets+'/'+asset,own)).statusCode,409);
+    assert.equal((await send('PATCH',assets+'/'+asset+'/favorite',own,{favorite:false})).statusCode,200);
     assert.equal((await send('POST',assets,own,{name:'bad.wav',mime:'audio/wav',base64:'aGVsbG8='})).statusCode,400);
     const largeWav=Buffer.concat([wav,Buffer.alloc(70000)]);
     largeWav.writeUInt32LE(largeWav.length-8,4);largeWav.writeUInt32LE(largeWav.length-44,40);

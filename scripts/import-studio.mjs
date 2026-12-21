@@ -28,7 +28,7 @@ try{
  if(version!==9)throw new Error('Expected upstream SQLite schema v9; upgrade the original using its own migration first');
  const users=query('SELECT id FROM users');for(const user of users)owner(user.id);
  const images=query('SELECT i.*,EXISTS(SELECT 1 FROM image_featured f WHERE f.user_id=i.user_id AND f.image_filename=i.filename) AS featured FROM images i');
- const assets=query('SELECT * FROM source_assets WHERE deleted_at IS NULL');
+ const assets=query("SELECT a.*,EXISTS(SELECT 1 FROM media_favorites f WHERE f.user_id=a.user_id AND f.media_type='asset' AND f.media_id=a.id) AS favorite FROM source_assets a WHERE a.deleted_at IS NULL");
  const prompts=query('SELECT * FROM prompt_ideas');
  const refs=query('SELECT * FROM image_sources ORDER BY output_filename,position');
  const hidden=query('SELECT * FROM hidden_models');
@@ -38,7 +38,7 @@ try{
  for(const account of new Set(users.map(u=>owner(u.id)))){const a=await conn.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE',[account]);if(!a.rowCount)throw new Error('Mapped Fermy account does not exist');}
  const imageMap=new Map(images.map(i=>[i.filename,i])),assetMap=new Map(assets.map(a=>[a.id,a]));
  const linkedAssets=new Map();
- for(const a of assets){const content=bytes(a.relative_path,a.mime_type,a.sha256);const r=await conn.query('INSERT INTO studio_assets(id,account_id,name,mime,content,created_at) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(id) DO NOTHING RETURNING id',[id('asset',a.id),owner(a.user_id),basename(a.original_name).slice(0,150),a.mime_type,content,when(a.created_at)]);report.assets+=r.rowCount;report.alreadyImported+=1-r.rowCount;}
+ for(const a of assets){const content=bytes(a.relative_path,a.mime_type,a.sha256);const r=await conn.query('INSERT INTO studio_assets(id,account_id,name,mime,content,created_at,favorite) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(id) DO NOTHING RETURNING id',[id('asset',a.id),owner(a.user_id),basename(a.original_name).slice(0,150),a.mime_type,content,when(a.created_at),!!a.favorite]);report.assets+=r.rowCount;report.alreadyImported+=1-r.rowCount;}
  // Create all gallery jobs first; referenced generated images can then be materialized as private assets.
  for(const i of images){const content=bytes(i.filename,'image/png');const tags=JSON.parse(i.tags_json??'[]');const input={prompt:i.prompt??'',width:i.width??768,height:i.height??768,steps:i.steps??4,seed:i.seed??null,...(i.negative_prompt?{negativePrompt:i.negative_prompt}:{}),...(i.cfg!=null?{cfg:i.cfg}:{})};
  const r=await conn.query("INSERT INTO generation_jobs(id,account_id,modality,model,input,status,result,created_at,finished_at,compute_ms,favorite,tags,collection,featured,sensitive,download_count) VALUES($1,$2,'image',$3,$4,'succeeded',$5,$6,$6,$7,$8,$9,$10,$11,$12,$13) ON CONFLICT(id) DO NOTHING RETURNING id",[id('image',i.filename),owner(i.user_id),mapModel(i.model),JSON.stringify(input),JSON.stringify({png_base64:content.toString('base64')}),when(i.imported_at),i.seconds==null?null:Math.max(0,Math.round(i.seconds*1000)),!!i.favorite,Array.isArray(tags)?tags.filter(t=>typeof t==='string').slice(0,20):[],i.collection??'',!!i.featured,!!i.nsfw,Math.max(0,i.downloads??0)]);report.images+=r.rowCount;report.alreadyImported+=1-r.rowCount;}

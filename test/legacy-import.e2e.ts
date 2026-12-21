@@ -19,6 +19,7 @@ test('legacy SQLite: dry run, owner isolation, media and prompts, idempotence',a
       CREATE TABLE users(id text);INSERT INTO users VALUES('local');
       CREATE TABLE images(filename text,user_id text,model text,prompt text,negative_prompt text,width integer,height integer,steps integer,seed integer,cfg real,seconds real,imported_at integer,favorite integer,tags_json text,collection text,nsfw integer,downloads integer);
       INSERT INTO images VALUES('sample.png','local','flux3','test','',256,256,4,1,1,1,1700000000,1,'["fixture"]','test',1,2);
+      CREATE TABLE media_favorites(user_id text,media_type text,media_id text);INSERT INTO media_favorites VALUES('local','asset','source');
       CREATE TABLE image_featured(user_id text,image_filename text);INSERT INTO image_featured VALUES('local','sample.png');
       CREATE TABLE source_assets(id text,user_id text,relative_path text,original_name text,mime_type text,sha256 text,created_at integer,deleted_at integer);
       CREATE TABLE image_sources(output_filename text,asset_id text,source_filename text,position integer);INSERT INTO image_sources VALUES('sample.png','source',NULL,0);
@@ -33,7 +34,7 @@ test('legacy SQLite: dry run, owner isolation, media and prompts, idempotence',a
     const dry=run();assert.equal(dry.images,1);assert.equal(dry.assets,1);
     assert.equal((await pool.query('SELECT count(*)::int n FROM generation_jobs WHERE account_id=$1',[owner])).rows[0].n,0);
     const applied=run(true);assert.equal(applied.images,1);assert.equal(applied.referenceLinks,1);
-    const image=(await pool.query('SELECT * FROM generation_jobs WHERE account_id=$1',[owner])).rows[0];assert.equal(image.sensitive,true);assert.equal(image.featured,true);assert.equal(image.download_count,2);assert.equal(image.input.referenceIds.length,1);
+    const image=(await pool.query('SELECT * FROM generation_jobs WHERE account_id=$1',[owner])).rows[0];assert.equal(image.sensitive,true);assert.equal(image.featured,true);assert.equal(image.download_count,2);assert.equal(image.input.referenceIds.length,1);assert.equal((await pool.query('SELECT favorite FROM studio_assets WHERE account_id=$1',[owner])).rows[0].favorite,true);
     assert.equal((await pool.query('SELECT count(*)::int n FROM studio_prompts WHERE account_id=$1',[owner])).rows[0].n,1);
     assert.equal((await pool.query('SELECT count(*)::int n FROM inference_usage WHERE account_id=$1',[owner])).rows[0].n,0);
     assert.equal(run(true).images,0);
