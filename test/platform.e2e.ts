@@ -79,6 +79,8 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET',prompts,foreign)).json().length,0);
     assert.equal((await send('DELETE',prompts+'/'+saved.json().id,foreign)).statusCode,404);
     assert.equal((await send('GET',prompts,own)).json()[0].prompt,'Test prompt');
+    assert.equal((await send('PATCH',prompts+'/'+saved.json().id,foreign,{title:'Other',prompt:'Other'})).statusCode,404);
+    assert.equal((await send('PATCH',prompts+'/'+saved.json().id,own,{title:'Updated',prompt:'Edited'})).json().prompt,'Edited');
     assert.equal((await send('DELETE',prompts+'/'+saved.json().id,own)).statusCode,200);
     assert.ok((await send('GET','/v1/generation/statistics',own)).json().some((x:{status:string})=>x.status==='succeeded'));
     const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session'});
@@ -88,6 +90,13 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('POST',jobPath+'/cancel',own,{})).json().status,'cancelled');
     const retried=await send('POST',jobPath+'/retry',{...own,'idempotency-key':'retry-one'},{lite:true});
     assert.equal(retried.statusCode,202,retried.body);
+    const second=await send('POST','/v1/generation/image/flux-2',own,{prompt:'Another waiting job'});
+    assert.equal(second.statusCode,202);
+    const reorder='/v1/generation/jobs/reorder';
+    const order=[second.json().id,retried.json().id];
+    assert.equal((await send('POST',reorder,foreign,{ids:order})).statusCode,409);
+    assert.equal((await send('POST',reorder,own,{ids:order})).statusCode,200);
+    assert.deepEqual((await send('GET','/v1/generation/jobs',own)).json().filter((x:{status:string})=>x.status==='queued').map((x:{id:string})=>x.id),order);
     assert.equal((await send('POST',jobPath+'/dismiss',own,{})).statusCode,200);
     assert.ok(!(await send('GET','/v1/generation/jobs',own)).json().some((x:{id:string})=>x.id===studioJob.json().id));
     await sleep(100);

@@ -24,7 +24,7 @@ export async function runInference(job:Job,config:NonNullable<ReturnType<typeof 
 }
 export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof workerConfig>>) {
   const job=(await pool.query<Job>(`UPDATE generation_jobs SET status='running',started_at=now()
-        WHERE id=(SELECT id FROM generation_jobs WHERE status='queued' ORDER BY created_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
+        WHERE id=(SELECT id FROM generation_jobs WHERE status='queued' ORDER BY queue_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING id,account_id,modality,model,input`)).rows[0];
   if(!job)return false;
   const start=performance.now();

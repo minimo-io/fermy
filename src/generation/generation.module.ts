@@ -5,7 +5,7 @@ import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
 import { ImageInput, JobReceipt } from './generation.dto';
 import { GenerationService, models } from './generation.service';
 import { StudioService } from './studio.service';
-import { GalleryUpdate, PromptInput, RetryInput } from './studio.dto';
+import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto';
 @ApiTags('Generation') @ApiBearerAuth() @ApiUnauthorizedResponse()
 @Controller('v1/generation')
 @UseGuards(ApiKeyGuard)
@@ -21,11 +21,13 @@ class GenerationController {
   @Get('gallery') gallery(@Req() req:LabRequest){return this.studio.gallery(req.principal!.id);}
   @Patch('gallery/:id') updateGallery(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:GalleryUpdate){return this.studio.updateGallery(req.principal!.id,id,body);}
   @Delete('gallery/:id') removeGallery(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.removeGallery(req.principal!.id,id);}
+  @Post('jobs/reorder') @HttpCode(200) reorder(@Req() req:LabRequest,@Body() body:QueueOrder){return this.studio.reorder(req.principal!.id,body);}
   @Post('jobs/:id/cancel') @HttpCode(200) cancel(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.cancel(req.principal!.id,id);}
   @Post('jobs/:id/retry') @HttpCode(202) retry(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:RetryInput,@Headers('idempotency-key') key?:string){return this.studio.retry(req.principal!.id,req.auditId,id,body,key);}
   @Post('jobs/:id/dismiss') @HttpCode(200) dismiss(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.dismiss(req.principal!.id,id);}
   @Get('prompts') prompts(@Req() req:LabRequest){return this.studio.prompts(req.principal!.id);}
   @Post('prompts') savePrompt(@Req() req:LabRequest,@Body() body:PromptInput){return this.studio.savePrompt(req.principal!.id,body);}
+  @Patch('prompts/:id') updatePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:PromptInput){return this.studio.updatePrompt(req.principal!.id,id,body);}
   @Delete('prompts/:id') deletePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.deletePrompt(req.principal!.id,id);}
   @Get('statistics') statistics(@Req() req:LabRequest){return this.studio.statistics(req.principal!.id);}
   @Get('jobs/:id/output') async output(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Res() reply:FastifyReply){

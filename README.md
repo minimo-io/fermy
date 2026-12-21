@@ -2,7 +2,7 @@
 
 An AI-first research and inference lab. One public application, one repository, one public origin.
 
-**Status: v0.1.0 engineering foundation — NOT a public-launch release.** Authentication, API keys, metered API routes and a minimal generation integration are implemented. The existing Local Image Studio must be ported to full feature parity before launch. Its design and workflows are the reference, not the temporary integration screen.
+**Status: v0.1.0 engineering foundation — NOT a public-launch release.** Authentication, API keys, metered API routes and a generation integration plus gallery, prompt vault, queue tools and statistics are implemented. The existing Local Image Studio must be ported to full feature parity before launch. The upstream design and workflows remain the reference; the image workspace port is partial.
 
 ## Architecture (decided)
 
@@ -38,6 +38,14 @@ API uses **/v1 directly**, no additional /api prefix. All non-docs API operation
 | GET /v1/generation/jobs | Account jobs |
 | GET /v1/generation/jobs/:id | Job status |
 | GET /v1/generation/jobs/:id/output | Owner-only PNG output |
+| POST /v1/generation/jobs/:id/cancel, /retry, /dismiss | Waiting-job cancellation, retry and archive failed/cancelled jobs |
+| POST /v1/generation/jobs/reorder | Reorder own waiting jobs without jumping other accounts |
+| GET /v1/generation/gallery | Latest 200 generated images |
+| PATCH /v1/generation/gallery/:id | Favorites, tags, collections |
+| DELETE /v1/generation/gallery/:id | Remove image output; preserve inference usage |
+| GET, POST /v1/generation/prompts | Account-owned prompt vault |
+| PATCH, DELETE /v1/generation/prompts/:id | Edit or remove a saved prompt |
+| GET /v1/generation/statistics | Account-level model/status summaries |
 | POST /v1/decision/is-spam | Explicit heuristic demonstration, not a trained model |
 | GET /v1/data/whiskys/scotland | Empty curated dataset until sourced |
 

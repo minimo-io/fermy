@@ -1,7 +1,7 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Db } from '../db/db.module';
 import { GenerationService } from './generation.service';
-import { GalleryUpdate, PromptInput, RetryInput } from './studio.dto';
+import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto';
 @Injectable()
 export class StudioService {
   constructor(private readonly db:Db,private readonly generation:GenerationService){}
@@ -21,6 +21,18 @@ export class StudioService {
     const row=(await this.db.query("UPDATE generation_jobs SET status='cancelled',finished_at=now() WHERE account_id=$1 AND id=$2 AND status='queued' RETURNING id,status",[owner,id])).rows[0];
     if(!row){await this.generation.status(owner,id);throw new ConflictException('Only waiting jobs can be cancelled');}return row;
   }
+  async reorder(owner:string,body:QueueOrder){
+    const conn=await this.db.connect();try{
+      await conn.query('BEGIN');
+      // Serialize with admission, and lock waiting jobs against concurrent dispatch.
+      await conn.query('SELECT pg_advisory_xact_lock(6912031)');
+      const queued=(await conn.query("SELECT id,queue_at::text AS slot FROM generation_jobs WHERE account_id=$1 AND status='queued' ORDER BY queue_at,id FOR UPDATE",[owner])).rows;
+      if(queued.length!==body.ids.length||body.ids.some(id=>!queued.some(row=>row.id===id)))throw new ConflictException('Queue changed; refresh before reordering');
+      // Reuse only this account’s existing time slots: no jumping other accounts in the shared queue.
+      for(let i=0;i<body.ids.length;i++)await conn.query('UPDATE generation_jobs SET queue_at=$3::timestamptz WHERE account_id=$1 AND id=$2',[owner,body.ids[i],queued[i].slot]);
+      await conn.query('COMMIT');return {ids:body.ids};
+    }catch(e){await conn.query('ROLLBACK');throw e;}finally{conn.release();}
+  }
   async retry(owner:string,requestId:string|undefined,id:string,body:RetryInput,key?:string){
     const row=(await this.db.query("SELECT model,input,status FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
     if(!row)throw new NotFoundException('Job not found');
@@ -36,6 +48,11 @@ export class StudioService {
   async savePrompt(owner:string,body:PromptInput){
     if(!body.title.trim()||!body.prompt.trim())throw new BadRequestException('Title and prompt cannot be blank');
     const conn=await this.db.connect();try{await conn.query('BEGIN');await conn.query('SELECT id FROM accounts WHERE id=$1 FOR UPDATE',[owner]);const count=(await conn.query('SELECT count(*)::int AS n FROM studio_prompts WHERE account_id=$1',[owner])).rows[0].n;if(count>=200)throw new ConflictException('Prompt vault is full');const row=(await conn.query('INSERT INTO studio_prompts(account_id,title,prompt) VALUES($1,$2,$3) RETURNING id,title,prompt,created_at',[owner,body.title.trim(),body.prompt.trim()])).rows[0];await conn.query('COMMIT');return row;}catch(e){await conn.query('ROLLBACK');throw e;}finally{conn.release();}
+  }
+  async updatePrompt(owner:string,id:string,body:PromptInput){
+    if(!body.title.trim()||!body.prompt.trim())throw new BadRequestException('Title and prompt cannot be blank');
+    const row=(await this.db.query('UPDATE studio_prompts SET title=$3,prompt=$4 WHERE account_id=$1 AND id=$2 RETURNING id,title,prompt,created_at',[owner,id,body.title.trim(),body.prompt.trim()])).rows[0];
+    if(!row)throw new NotFoundException('Prompt not found');return row;
   }
   async deletePrompt(owner:string,id:string){const row=(await this.db.query('DELETE FROM studio_prompts WHERE account_id=$1 AND id=$2 RETURNING id',[owner,id])).rows[0];if(!row)throw new NotFoundException('Prompt not found');return row;}
   async statistics(owner:string){return (await this.db.query("SELECT model,status,count(*)::int AS count,COALESCE(round(avg(compute_ms))::int,0) AS average_ms FROM generation_jobs WHERE account_id=$1 GROUP BY model,status ORDER BY model,status",[owner])).rows;}
