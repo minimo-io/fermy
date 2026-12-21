@@ -5,6 +5,7 @@ import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto
 @Injectable()
 export class StudioService {
   constructor(private readonly db:Db,private readonly generation:GenerationService){}
+  async references(owner:string,id:string){const row=(await this.db.query("SELECT input FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];if(!row)throw new NotFoundException('Job not found');return [...(row.input.referenceIds??[]),row.input.sourceId,row.input.soundtrackId].filter(Boolean);}
   async gallery(owner:string,unlocked=false){
     return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner,unlocked])).rows;
   }

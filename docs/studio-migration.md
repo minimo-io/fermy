@@ -63,3 +63,6 @@ Added private media uploads, generated-output import, asset reuse, mflux referen
 
 ### Hosted preferences and image engines
 Added account-persisted theme and model visibility, browser notifications, featured images, bulk deletion, download counts, historical throughput estimates and 15-minute per-credential sensitive-media unlocks requiring the account password. Sensitive output and reference reads are gated and job/gallery input metadata is redacted while locked. Added standard FLUX.3/mflux, FLUX.1, Qwen and MOSS engine adapters with typed reference, CFG, negative prompt and offload options where applicable. Safety-bypass/sexual-content-specific upstream checkpoints and automatic LoRA triggers are not distributed. Install reviewed weights on the private host. Full GPU acceptance remains separate from CI.
+
+### Agent interface
+The stateless JSON-RPC MCP endpoint is `POST /v1/mcp`. Use the account API key as a Bearer token. It supports initialize, ping, tools/list and tools/call. It uses the same validated, metered queue, ownership and sensitive-media checks as the REST API. Job reference listing and downloads use private owner-scoped asset routes. The browser does not require MCP or a separate server.

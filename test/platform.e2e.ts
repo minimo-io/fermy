@@ -147,6 +147,13 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET',assets+'/'+ref.json().id,own)).statusCode,200);
     assert.equal((await send('POST','/v1/generation/sensitive/lock',own,{})).statusCode,200);
     assert.equal((await send('GET','/v1/generation/jobs/'+id+'/output',own)).statusCode,403);
+    const rpc=(name:string,args:unknown={})=>({jsonrpc:'2.0',id:1,method:'tools/call',params:{name,arguments:args}});
+    const mcp='/v1/mcp';
+    assert.equal((await send('POST',mcp,own,{jsonrpc:'2.0',id:1,method:'tools/list'})).json().result.tools.length,9);
+    assert.equal((await send('POST',mcp,foreign,rpc('studio_job',{id}))).json().result.isError,true);
+    assert.equal((await send('POST',mcp,own,rpc('studio_job',{id}))).json().result.structuredContent.result.id,id);
+    assert.equal((await send('POST',mcp,own,rpc('studio_generate_image',{model:'flux-2',prompt:'test',extra:'invalid'}))).json().result.isError,true);
+    assert.equal((await send('GET','/v1/generation/jobs/'+imageEdit.json().id+'/references',foreign)).statusCode,404);
     delete process.env.ENABLE_STUDIO_MEDIA;
     delete process.env.ENABLE_MFLUX_FLUX2;
     const mflux='/v1/generation/image/mflux-flux2';

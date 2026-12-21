@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseIntPipe, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiBody, ApiExtraModels, getSchemaPath, ApiAcceptedResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
@@ -11,6 +11,7 @@ import { validateSync } from 'class-validator';
 import { BadRequestException } from '@nestjs/common';
 import { PreferencesService } from './preferences.service';
 import { StudioService } from './studio.service';
+import { StudioMcpController } from './studio-mcp.controller';
 import { GalleryUpdate, PromptInput, RetryInput, QueueOrder, PreferencesInput, UnlockInput, BulkDeleteInput } from './studio.dto';
 @ApiExtraModels(SpeechInput,MediaInput) @ApiTags('Generation') @ApiBearerAuth() @ApiUnauthorizedResponse()
 @Controller('v1/generation')
@@ -43,12 +44,14 @@ class GenerationController {
   @Post('gallery/delete-many') @HttpCode(200) bulkDelete(@Req() req:LabRequest,@Body() body:BulkDeleteInput){return this.studio.bulkDelete(req.principal!.id,body.ids);}
   @Get('jobs') async history(@Req() req:LabRequest){return this.generation.history(req.principal!.id,await this.preferences.unlocked(req));}
   @Get('jobs/:id') status(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.generation.status(req.principal!.id,id);}
+  @Get('jobs/:id/references') async references(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){await this.preferences.assertJob(req,id,true);const ids=await this.studio.references(req.principal!.id,id);return ids.map((asset:string,index:number)=>({asset,index,url:'/v1/generation/jobs/'+id+'/references/'+index}));}
+  @Get('jobs/:id/references/:index') async reference(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Param('index',ParseIntPipe) index:number,@Res() reply:FastifyReply){await this.preferences.assertJob(req,id,true);const ids=await this.studio.references(req.principal!.id,id);if(index<0||index>=ids.length)throw new BadRequestException('Invalid reference index');const asset=await this.media.get(req.principal!.id,ids[index]);return reply.type(asset.mime).header('X-Content-Type-Options','nosniff').send(asset.content);}
   @Get('gallery') async gallery(@Req() req:LabRequest){return this.studio.gallery(req.principal!.id,await this.preferences.unlocked(req));}
   @Patch('gallery/:id') async updateGallery(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:GalleryUpdate){await this.preferences.assertJob(req,id);return this.studio.updateGallery(req.principal!.id,id,body);}
   @Delete('gallery/:id') removeGallery(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.removeGallery(req.principal!.id,id);}
   @Post('jobs/reorder') @HttpCode(200) reorder(@Req() req:LabRequest,@Body() body:QueueOrder){return this.studio.reorder(req.principal!.id,body);}
   @Post('jobs/:id/cancel') @HttpCode(200) cancel(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.cancel(req.principal!.id,id);}
-  @Post('jobs/:id/retry') @HttpCode(202) async retry(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:RetryInput,@Headers('idempotency-key') key?:string){await this.preferences.assertJob(req,id);return this.studio.retry(req.principal!.id,req.auditId,id,body,key);}
+  @Post('jobs/:id/retry') @HttpCode(202) async retry(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:RetryInput,@Headers('idempotency-key') key?:string){await this.preferences.assertJob(req,id,true);return this.studio.retry(req.principal!.id,req.auditId,id,body,key);}
   @Post('jobs/:id/dismiss') @HttpCode(200) dismiss(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.dismiss(req.principal!.id,id);}
   @Get('prompts') prompts(@Req() req:LabRequest){return this.studio.prompts(req.principal!.id);}
   @Post('prompts') savePrompt(@Req() req:LabRequest,@Body() body:PromptInput){return this.studio.savePrompt(req.principal!.id,body);}
@@ -61,5 +64,5 @@ class GenerationController {
     return reply.type(output.type).header('X-Content-Type-Options','nosniff').send(output.bytes);
   }
 }
-@Module({imports:[AuthModule],controllers:[GenerationController],providers:[GenerationService,StudioService,MediaService,PreferencesService],exports:[GenerationService]})
+@Module({imports:[AuthModule],controllers:[GenerationController,StudioMcpController],providers:[GenerationService,StudioService,MediaService,PreferencesService],exports:[GenerationService]})
 export class GenerationModule {}
