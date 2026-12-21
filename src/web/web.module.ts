@@ -67,7 +67,12 @@ class WebController{
   @Get('blog/:slug') async article(@Req() req:FastifyRequest,@Res() reply:FastifyReply,@Param('slug') slug:string){
     if(!/^[a-z0-9-]+$/.test(slug))throw new NotFoundException();
     let source:string;try{source=await readFile(join('content/blog',slug+'.md'),'utf8');}catch{throw new NotFoundException('Article not found');}
-    return this.page(reply,'article',{title:slug.replaceAll('-',' '),user:await this.actor(req),article:sanitizeHtml(await marked.parse(source))});
+    const html=await marked.parse(source);
+    const article=sanitizeHtml(html,{
+      allowedTags:[...sanitizeHtml.defaults.allowedTags,'img'],
+      allowedAttributes:{...sanitizeHtml.defaults.allowedAttributes,img:['src','alt','title','width','height','loading']}
+    });
+    return this.page(reply,'article',{title:slug.replaceAll('-',' '),user:await this.actor(req),article});
   }
   @Get('admin') async admin(@Req() req:FastifyRequest,@Res() reply:FastifyReply,@Query() query:ReportQuery){
     const user=await this.requireUser(req);if(user.role!=='admin')throw new ForbiddenException();noStore(reply);

@@ -1,6 +1,6 @@
 {
   "name": "fermy",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Fermy AI lab — single public NestJS platform and isolated inference",
   "scripts": {
     "build": "tsc -p tsconfig.json",
