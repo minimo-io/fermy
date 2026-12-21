@@ -2,7 +2,7 @@
 
 An AI-first research and inference lab. One public application, one repository, one public origin.
 
-**Status: v0.1.0 engineering foundation — NOT a public-launch release.** Authentication, API keys, metered API routes and a generation integration plus gallery, prompt vault, queue tools and statistics are implemented. The existing Local Image Studio must be ported to full feature parity before launch. The upstream design and workflows remain the reference; the image workspace port is partial.
+**Status: native multimodal Studio implementation — engineering preview, not a public-launch release.** Authentication, account API keys, metered generation, image/audio/video workspaces, private artifacts, job queue, gallery, prompt vault, settings, MCP, admin reports and approved model lifecycle are implemented. See [Studio migration and acceptance matrix](docs/studio-migration.md) for remaining real-host and functional verification.
 
 ## Architecture (decided)
 
@@ -114,4 +114,4 @@ Billing must use an idempotent usage ledger and versioned price snapshots, not c
 
 ## Release gates
 
-This is a starter, not a full Studio port. [Migration plan](docs/studio-migration.md) is the definition of done for Studio. Before a public launch: complete model/gallery/editing/queue parity, private artifact storage and retention, model-license and safety review, authentication lifecycle (verification/recovery), stronger abuse controls and load tests, log retention/access review, provider GPU acceptance, backups/restore and operational monitoring. The current bounded PNG result storage in PostgreSQL is intentionally temporary; use private file/object storage before serving substantial media. See [architecture](docs/architecture.md).
+[Migration and acceptance matrix](docs/studio-migration.md) is the definition of done for Studio. Before a public launch: verify remaining legacy workflows and real model execution, private artifact storage and retention, model-license and safety review, authentication lifecycle (verification/recovery), stronger abuse controls and load tests, log retention/access review, provider GPU acceptance, backups/restore and operational monitoring. The current bounded PNG result storage in PostgreSQL is intentionally temporary; use private file/object storage before serving substantial media. See [architecture](docs/architecture.md).
