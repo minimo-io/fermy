@@ -41,6 +41,8 @@ class GenerationController {
   @Get('settings') async settings(@Req() req:LabRequest){return {...await this.preferences.read(req.principal!.id),unlocked:await this.preferences.unlocked(req),admin:req.principal!.role==='admin'&&req.authKind==='session'};}
   @Get('admin/runtime') async runtime(@Req() req:LabRequest){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');const config=workerConfig();if(!config)return {configured:false};try{const response=await fetch(config.url+'/management/status',{headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error();return {configured:true,runtime:await response.json()};}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}}
   @Patch('settings') settingsUpdate(@Req() req:LabRequest,@Body() body:PreferencesInput){return this.preferences.update(req.principal!.id,body);}
+  @Get('settings/notifications') notificationHistory(@Req() req:LabRequest){return this.preferences.notificationHistory(req.principal!.id);}
+  @Post('settings/notifications/:channel/test') @HttpCode(202) testNotification(@Req() req:LabRequest,@Param('channel') channel:string){return this.preferences.testNotification(req.principal!.id,channel);}
   @Post('sensitive/unlock') @HttpCode(200) unlock(@Req() req:LabRequest,@Body() body:UnlockInput){return this.preferences.unlock(req,body.password);}
   @Post('sensitive/lock') @HttpCode(200) lock(@Req() req:LabRequest){return this.preferences.lock(req);}
   @Post('gallery/delete-many') @HttpCode(200) bulkDelete(@Req() req:LabRequest,@Body() body:BulkDeleteInput){return this.studio.bulkDelete(req.principal!.id,body.ids);}

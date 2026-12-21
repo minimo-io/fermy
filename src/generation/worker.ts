@@ -1,4 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
+import { dispatchNotification } from './notifications';
 import { Pool } from 'pg';
 import { required, workerConfig } from '../config';
 const MAX_BYTES=29*1024*1024;
@@ -95,7 +96,8 @@ async function main(){
         RETURNING *
       ) INSERT INTO inference_usage(job_id,account_id,modality,model,outcome,elapsed_ms,output_count,pixel_steps)
       SELECT id,account_id,modality,model,'lease_expired',compute_ms,0,0 FROM expired ON CONFLICT DO NOTHING`);
-      if(!await dispatchOne(pool,config))await sleep(1000);
+      const delivered=await dispatchNotification(pool);
+      if(!await dispatchOne(pool,config)&&!delivered)await sleep(1000);
     }
   }finally{await pool.end();}
 }

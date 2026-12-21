@@ -24,7 +24,7 @@ Upstream: [minimo-io/image-gen](https://github.com/minimo-io/image-gen), referen
 | Gallery, favorites, downloads | /v1/generation/gallery | implemented |
 | Assets | /v1/generation/assets | implemented |
 | Prompt vault | /v1/generation/prompts | implemented |
-| Settings, visibility | /v1/generation/settings | implemented; browser notifications only |
+| Settings, visibility | /v1/generation/settings | implemented; browser, provisioned Telegram and email |
 | Sensitive media lock/unlock | /v1/generation/sensitive | implemented |
 | WebP utility | /studio tools | browser batch conversion and ZIP implemented |
 | Agent interface | /v1/mcp | implemented |
@@ -70,3 +70,5 @@ The stateless JSON-RPC MCP endpoint is `POST /v1/mcp`. Use the account API key a
 WebP utility now supports a batch ZIP download and per-file/total result reporting, with bounded input/output and no upload of private images to the server.
 
 Admin runtime status is available in Studio settings for administrator sessions only. It reports private runtime platform, available scratch disk, active jobs and configured local checkpoints without exposing filesystem paths or credentials. Model installation/deletion remains operator-managed.
+
+Telegram and email completion/cancellation/failure notifications are queued durably by PostgreSQL and delivered by the existing runner. An operator must provision verified destinations in the private `STUDIO_NOTIFICATION_RECIPIENTS` JSON map, keyed by account UUID, e.g. `{"account-uuid":{"telegram":"verified-chat-id","email":"verified@example.com"}}`. Configure the server-owned Telegram bot token and/or Mailgun domain/key/from in the environment. Users can opt in, test provisioned channels (once per five minutes), and view their delivery history. No user-supplied destination, external URL, credentials, prompts, or images are sent from the public API. Failed or ambiguous deliveries stay failed rather than risking duplicate outbound messages. Real external delivery requires deployment credentials; CI uses mocked delivery.

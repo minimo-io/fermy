@@ -1,3 +1,4 @@
+import { dispatchNotification } from '../src/generation/notifications';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -134,6 +135,26 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('POST','/v1/generation/jobs/'+imageEdit.json().id+'/cancel',own,{})).statusCode,200);
     assert.equal((await send('DELETE',assets+'/'+asset,own)).statusCode,200);
     const prefs='/v1/generation/settings';
+    assert.equal((await send('PATCH',prefs,own,{telegramNotifications:true})).statusCode,400);
+    const ownerId=(await db.query('SELECT id FROM accounts WHERE email=$1',[a.email])).rows[0].id;
+    process.env.STUDIO_NOTIFICATION_RECIPIENTS=JSON.stringify({[ownerId]:{telegram:'12345'}});
+    process.env.STUDIO_TELEGRAM_TOKEN='123:fixture';
+    assert.equal((await send('PATCH',prefs,own,{telegramNotifications:true})).statusCode,200);
+    const notifyPath=prefs+'/notifications/telegram/test';
+    assert.equal((await send('POST',notifyPath,own,{})).statusCode,202);
+    assert.equal((await send('POST',notifyPath,own,{})).statusCode,400);
+    assert.equal((await send('GET',prefs+'/notifications',foreign)).json().length,0);
+    let notified=false;global.fetch=async(url)=>{notified=String(url).startsWith('https://api.telegram.org/');return new Response('{}',{status:200});};
+    try{assert.equal(await dispatchNotification(db),true);}finally{global.fetch=oldFetch;}
+    assert.equal(notified,true);
+    assert.equal((await send('GET',prefs+'/notifications',own)).json()[0].status,'sent');
+    const notifyJob=await send('POST','/v1/generation/image/flux-2',own,{prompt:'Notification trigger fixture'});
+    assert.equal(notifyJob.statusCode,202,notifyJob.body);
+    assert.equal((await send('POST','/v1/generation/jobs/'+notifyJob.json().id+'/cancel',own,{})).statusCode,200);
+    const queuedNotification=(await db.query("SELECT status,channel FROM studio_notifications WHERE job_id=$1",[notifyJob.json().id])).rows[0];
+    assert.deepEqual(queuedNotification,{status:'queued',channel:'telegram'});
+    assert.equal((await send('PATCH',prefs,own,{telegramNotifications:false})).statusCode,200);
+    delete process.env.STUDIO_NOTIFICATION_RECIPIENTS;delete process.env.STUDIO_TELEGRAM_TOKEN;
     assert.equal((await send('PATCH',prefs,own,{hiddenModels:['flux-2'],theme:'dark'})).statusCode,200);
     assert.deepEqual((await send('GET',prefs,own)).json().hidden_models,['flux-2']);
     assert.deepEqual((await send('GET',prefs,foreign)).json().hidden_models,[]);

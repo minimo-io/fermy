@@ -22,6 +22,8 @@ export class PreferencesInput {
  @ApiPropertyOptional({type:[String]}) @IsOptional() @IsArray() @ArrayMaxSize(64) @ArrayUnique() @IsString({each:true}) @Length(1,80,{each:true}) hiddenModels?:string[];
  @ApiPropertyOptional({enum:['system','light','dark']}) @IsOptional() @IsIn(['system','light','dark']) theme?:string;
  @ApiPropertyOptional() @IsOptional() @IsBoolean() notifications?:boolean;
+ @ApiPropertyOptional() @IsOptional() @IsBoolean() telegramNotifications?:boolean;
+ @ApiPropertyOptional() @IsOptional() @IsBoolean() emailNotifications?:boolean;
 }
 export class UnlockInput {
  @ApiProperty() @IsString() @Length(1,256) password!:string;
