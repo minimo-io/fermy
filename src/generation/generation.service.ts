@@ -45,6 +45,6 @@ export class GenerationService {
     return Buffer.from(row.result.png_base64,'base64');
   }
   async history(owner:string) {
-    return (await this.db.query('SELECT id,status,modality,model,created_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 ORDER BY created_at DESC LIMIT 50',[owner])).rows;
+    return (await this.db.query('SELECT id,status,modality,model,input,error,created_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 50',[owner])).rows;
   }
 }

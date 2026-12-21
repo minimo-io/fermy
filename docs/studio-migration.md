@@ -48,3 +48,6 @@ Map legacy `w/h` to `width/height`, prompt/steps/seed to validated DTO. Expose t
 - [ ] All upstream parity scenarios pass plus Fermy security, metering, abuse, fault/lease and real-GPU acceptance.
 
 This checklist must stay current. Do not call the port complete on the basis of a running placeholder Studio or a green unit test suite.
+
+### First functional workspace port
+Implemented in NestJS: gallery listing and image details; prompt/model/date/tag/collection/favorite filters; metadata editing, favorite protection, private PNG download and deletion retaining the usage ledger; account-scoped saved prompts; waiting-job cancellation, failed/cancelled retry (including reduced dimensions), dismissal and account model statistics. The Studio uses the same authenticated metered API as external users. New endpoints are in the OpenAPI document. This is a partial port of the image workspace, not a parity release. Active inference cancellation, reordering, provider progress, reference assets, audio/video, editing, additional models, and the remaining checklist are outstanding. Gallery currently shows the latest 200 successful images.

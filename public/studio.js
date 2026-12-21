@@ -1,56 +1,43 @@
 'use strict';
-const byId=id=>document.getElementById(id);
-const status=byId('status');
-let previewUrl;
-async function request(path,options={}) {
-  const response=await fetch(path,{...options,credentials:'same-origin'});
-  if(!response.ok){const err=await response.json().catch(()=>({}));throw new Error(Array.isArray(err.message)?err.message.join('; '):err.message||'Request failed');}
-  return response;
+const $=id=>document.getElementById(id), base='/v1/generation', jobPath=id=>base+'/jobs/'+encodeURIComponent(id);
+let gallery=[], visible=[], prompts=[], current=null, models=[], pending=false, lastJobs='', lastGallery='';
+async function api(path,method='GET',body,key){
+  const headers={};if(body!==undefined)headers['Content-Type']='application/json';if(key)headers['Idempotency-Key']=key;
+  const r=await fetch(base+path,{method,credentials:'same-origin',headers,body:body===undefined?undefined:JSON.stringify(body)});
+  if(!r.ok){const err=await r.json().catch(()=>({}));throw new Error(Array.isArray(err.message)?err.message.join('; '):err.message||'Request failed');}return r.json();
 }
-async function show(id){
-  const response=await request('/v1/generation/jobs/'+encodeURIComponent(id)+'/output');
-  const blob=await response.blob();
-  if(previewUrl)URL.revokeObjectURL(previewUrl);
-  previewUrl=URL.createObjectURL(blob);
-  byId('preview').src=previewUrl;byId('preview').hidden=false;byId('empty').hidden=true;
+const report=e=>$('studio-message').textContent=e.message||String(e);
+function el(tag,text,cls){const n=document.createElement(tag);if(text!==undefined)n.textContent=text;if(cls)n.className=cls;return n;}
+function button(text,handler){const b=el('button',text);b.type='button';b.addEventListener('click',()=>Promise.resolve().then(handler).catch(report));return b;}
+function switchTo(name){for(const b of document.querySelectorAll('[data-workspace]')){b.setAttribute('aria-pressed',String(b.dataset.workspace===name));$('workspace-'+b.dataset.workspace).hidden=b.dataset.workspace!==name;}if(name==='settings')refreshStats().catch(report);if(name==='prompts')refreshPrompts().catch(report);}
+for(const b of document.querySelectorAll('[data-workspace]'))b.addEventListener('click',()=>switchTo(b.dataset.workspace));
+for(const b of document.querySelectorAll('[data-close]'))b.addEventListener('click',()=>$(b.dataset.close).close());
+function fillSelect(id,values,label){const s=$(id),old=s.value;s.replaceChildren(new Option(label,''),...[...new Set(values)].filter(Boolean).sort().map(x=>new Option(x,x)));if([...s.options].some(o=>o.value===old))s.value=old;}
+function renderGallery(){
+  const q=$('gallery-search').value.toLowerCase(),model=$('gallery-model-filter').value,collection=$('gallery-collection-filter').value,tag=$('gallery-tag-filter').value,date=$('gallery-date-filter').value,sort=$('gallery-sort').value;
+  visible=gallery.filter(g=>{const age=(Date.now()-Date.parse(g.created_at))/86400000;return (!q||[g.input.prompt,g.model,...g.tags,g.collection].join(' ').toLowerCase().includes(q))&&(!model||g.model===model)&&(!collection||g.collection===collection)&&(!tag||g.tags.includes(tag))&&(!$('gallery-favorites-only').checked||g.favorite)&&(!date||(date==='older'?age>30:age<=Number(date)));});
+  visible.sort((a,b)=>sort==='oldest'?Date.parse(a.created_at)-Date.parse(b.created_at):sort==='model'?a.model.localeCompare(b.model):sort==='favorites'?Number(b.favorite)-Number(a.favorite)||Date.parse(b.created_at)-Date.parse(a.created_at):Date.parse(b.created_at)-Date.parse(a.created_at));
+  $('gallery-summary').textContent=visible.length+' / '+gallery.length+' images';$('gallery-empty').hidden=visible.length>0;$('gallery').replaceChildren();
+  for(const g of visible){const card=el('article',undefined,'gallery-card'),cover=button('',()=>openImage(g.id));cover.className='gallery-cover';cover.setAttribute('aria-label',g.input.prompt);const img=el('img');img.src=jobPath(g.id)+'/output';img.alt=g.input.prompt;img.loading='lazy';cover.append(img);const caption=el('div',undefined,'gallery-caption');caption.append(el('span',g.model),button(g.favorite?'★':'☆',async()=>{await api('/gallery/'+g.id,'PATCH',{favorite:!g.favorite});await refreshGallery();}));card.append(cover,caption);$('gallery').append(card);}
 }
-async function refresh(){
-  const jobs=await (await request('/v1/generation/jobs')).json();
-  byId('history').replaceChildren();
-  for(const job of jobs){
-    const el=document.createElement(job.has_output?'button':'p');
-    if(job.has_output){el.type='button';el.addEventListener('click',()=>show(job.id).catch(e=>status.textContent=e.message));}
-    el.textContent=job.model+' · '+job.status+' · '+new Date(job.created_at).toLocaleString();
-    byId('history').append(el);
-  }
-}
-async function poll(id){
-  for(let i=0;i<360;i++){
-    const result=await(await request('/v1/generation/jobs/'+encodeURIComponent(id))).json();
-    status.textContent=result.status;
-    if(result.status==='succeeded'){await show(id);return;}
-    if(result.status==='failed'){throw new Error(result.error||'Generation failed');}
-    await new Promise(resolve=>setTimeout(resolve,2500));
-  }
-  throw new Error('Job is still pending. Check recent generations later.');
-}
-byId('generation-form').addEventListener('submit',async event=>{
-  event.preventDefault();const button=byId('generate');button.disabled=true;
-  try{
-    const input={prompt:byId('prompt').value,width:Number(byId('width').value),height:Number(byId('height').value),steps:Number(byId('steps').value)};
-    if(byId('seed').value!=='')input.seed=Number(byId('seed').value);
-    const response=await request('/v1/generation/image/'+encodeURIComponent(byId('model').value),{method:'POST',headers:{'Content-Type':'application/json','Idempotency-Key':crypto.randomUUID()},body:JSON.stringify(input)});
-    const job=await response.json();await poll(job.id);
-  }catch(e){status.textContent=e.message;}finally{button.disabled=false;await refresh().catch(()=>{});}
-});
-(async()=>{
-  try{
-    const models=await(await request('/v1/generation/models')).json();
-    for(const m of models.filter(m=>m.available&&m.modality==='image')){
-      const option=document.createElement('option');option.value=m.id;option.textContent=m.id;byId('model').append(option);
-    }
-    byId('generate').disabled=!byId('model').options.length;
-    if(byId('generate').disabled)status.textContent='Inference worker is not configured.';
-    await refresh();
-  }catch(e){status.textContent=e.message;}
-})();
+async function refreshGallery(){const next=await api('/gallery'),sig=JSON.stringify(next);if(sig===lastGallery)return;lastGallery=sig;gallery=next;fillSelect('gallery-model-filter',gallery.map(x=>x.model),'All models');fillSelect('gallery-collection-filter',gallery.map(x=>x.collection),'All collections');fillSelect('gallery-tag-filter',gallery.flatMap(x=>x.tags),'All tags');renderGallery();}
+for(const id of ['gallery-search','gallery-model-filter','gallery-date-filter','gallery-collection-filter','gallery-tag-filter','gallery-sort','gallery-favorites-only'])$(id).addEventListener('input',renderGallery);
+function openImage(id){current=gallery.find(g=>g.id===id);if(!current)return;const g=current;$('lb-image').src=jobPath(id)+'/output';$('lb-download').href=$('lb-image').src;$('lb-download').download=id+'.png';$('lb-meta').textContent=g.model+' · '+g.input.width+' × '+g.input.height+' · '+g.input.steps+' steps · seed '+(g.input.seed??'random')+' · '+new Date(g.created_at).toLocaleString();$('lb-prompt').textContent=g.input.prompt;$('lb-tags').value=g.tags.join(', ');$('lb-collection').value=g.collection;$('lb-favorite').checked=g.favorite;$('lb-status').textContent='';const i=visible.findIndex(x=>x.id===id);$('lb-prev').disabled=i<=0;$('lb-next').disabled=i<0||i>=visible.length-1;if(!$('lightbox').open)$('lightbox').showModal();}
+function navigate(delta){const i=visible.findIndex(x=>x.id===current?.id);if(visible[i+delta])openImage(visible[i+delta].id);}
+$('lb-prev').onclick=()=>navigate(-1);$('lb-next').onclick=()=>navigate(1);
+$('lightbox').addEventListener('keydown',e=>{if(['INPUT','TEXTAREA','SELECT'].includes(e.target.tagName))return;if(e.key==='ArrowLeft')navigate(-1);if(e.key==='ArrowRight')navigate(1);});
+$('lb-fullscreen').onclick=()=>{$('lb-image').requestFullscreen?.().catch(report);};
+$('lb-organize').addEventListener('submit',async e=>{e.preventDefault();try{const id=current.id;await api('/gallery/'+id,'PATCH',{favorite:$('lb-favorite').checked,tags:$('lb-tags').value.split(',').map(x=>x.trim()).filter(Boolean),collection:$('lb-collection').value});await refreshGallery();openImage(id);$('lb-status').textContent='Saved';}catch(e){$('lb-status').textContent=e.message;}});
+$('lb-delete').onclick=async()=>{if(!current||!confirm('Delete this image? Inference usage will be retained.'))return;try{await api('/gallery/'+current.id,'DELETE');$('lightbox').close();await refreshGallery();}catch(e){$('lb-status').textContent=e.message;}};
+function openGeneration(input,model){if(input){for(const k of ['prompt','width','height','steps','seed'])if(k in input)$(k).value=input[k]??'';if(model)$('model').value=model;}$('status').textContent='';$('generate').disabled=!models.some(m=>m.available&&m.id===$('model').value);if($('generate').disabled)$('status').textContent='Inference worker unavailable.';if(!$('generation-modal').open)$('generation-modal').showModal();}
+$('new-generation').onclick=()=>openGeneration();$('lb-use').onclick=()=>{$('lightbox').close();openGeneration(current.input,current.model);};
+$('model').onchange=()=>{$('generate').disabled=!models.some(m=>m.available&&m.id===$('model').value);};
+$('generation-form').addEventListener('submit',async e=>{e.preventDefault();$('generate').disabled=true;try{const input={prompt:$('prompt').value,width:Number($('width').value),height:Number($('height').value),steps:Number($('steps').value)};if($('seed').value!=='')input.seed=Number($('seed').value);await api('/image/'+encodeURIComponent($('model').value),'POST',input,crypto.randomUUID());$('generation-modal').close();switchTo('queue');await refreshJobs();}catch(e){$('status').textContent=e.message;}finally{$('generate').disabled=!models.some(m=>m.available&&m.id===$('model').value);}});
+async function refreshJobs(){const jobs=await api('/jobs');const sig=JSON.stringify(jobs);const active=jobs.filter(j=>['queued','running'].includes(j.status));pending=active.length>0;$('queue-count').textContent=active.length||'';if(sig===lastJobs)return;lastJobs=sig;$('history').replaceChildren();for(const j of jobs){const row=el('div',undefined,'studio-row');row.append(el('strong',j.model+' · '+j.status),el('span',j.input?.prompt||''),el('small',new Date(j.created_at).toLocaleString()));if(j.error)row.append(el('p',j.error));const actions=el('div',undefined,'studio-actions');if(j.status==='queued')actions.append(button('Cancel',async()=>{await api('/jobs/'+j.id+'/cancel','POST',{});await refreshJobs();}));if(['cancelled','failed'].includes(j.status)){for(const [label,lite] of [['Retry',false],['Retry lite',true]])actions.append(button(label,async()=>{await api('/jobs/'+j.id+'/retry','POST',{lite},crypto.randomUUID());await refreshJobs();}));actions.append(button('Dismiss',async()=>{await api('/jobs/'+j.id+'/dismiss','POST',{});await refreshJobs();}));}if(j.has_output)actions.append(button('View image',async()=>{await refreshGallery();openImage(j.id);}));actions.append(button('Reuse settings',()=>openGeneration(j.input,j.model)));row.append(actions);$('history').append(row);}}
+$('queue-refresh').onclick=()=>refreshJobs().catch(report);
+async function refreshPrompts(){prompts=await api('/prompts');renderPrompts();}
+function renderPrompts(){const q=$('prompt-vault-search').value.toLowerCase();$('prompt-vault-list').replaceChildren();for(const p of prompts.filter(p=>(p.title+' '+p.prompt).toLowerCase().includes(q))){const row=el('div',undefined,'studio-row');row.append(el('strong',p.title),el('p',p.prompt));const actions=el('div',undefined,'studio-actions');actions.append(button('Use prompt',()=>openGeneration({prompt:p.prompt})),button('Delete',async()=>{if(confirm('Delete this saved prompt?')){await api('/prompts/'+p.id,'DELETE');await refreshPrompts();}}));row.append(actions);$('prompt-vault-list').append(row);}}
+$('prompt-vault-search').oninput=renderPrompts;$('prompt-vault-form').addEventListener('submit',async e=>{e.preventDefault();try{await api('/prompts','POST',{title:$('prompt-vault-name').value,prompt:$('prompt-vault-text').value});e.target.reset();await refreshPrompts();}catch(e){report(e);}});
+async function refreshStats(){const stats=await api('/statistics');$('statistics').replaceChildren(...stats.map(s=>el('p',s.model+' · '+s.status+' · '+s.count+' jobs · avg '+(s.average_ms/1000).toFixed(1)+' s')));}
+$('theme').onchange=()=>{const theme=$('theme').value;$('fermy-studio').dataset.theme=theme;try{localStorage.setItem('fermy-studio-theme',theme);}catch{}};
+(async()=>{try{const theme=localStorage.getItem('fermy-studio-theme');if(['system','light','dark'].includes(theme)){$('theme').value=theme;$('fermy-studio').dataset.theme=theme;}}catch{}try{models=await api('/models');for(const m of models.filter(m=>m.modality==='image')){$('model').append(new Option(m.id+(m.available?'':' (unavailable)'),m.id));$('model-inventory').append(el('p',m.id+' · '+(m.available?'Available':'Unavailable')+' · '+m.capabilities.join(', ')));}await Promise.all([refreshGallery(),refreshJobs()]);}catch(e){report(e);}async function tick(){try{const wasPending=pending;await refreshJobs();if(wasPending||pending)await refreshGallery();}catch(e){report(e);}finally{setTimeout(tick,pending?4000:15000);}}setTimeout(tick,4000);})();

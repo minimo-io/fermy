@@ -14,7 +14,7 @@ export class ImageInput {
 }
 export class JobReceipt {
   @ApiProperty() id!:string;
-  @ApiProperty({enum:['queued','running','succeeded','failed']}) status!:string;
+  @ApiProperty({enum:['queued','running','succeeded','failed','cancelled']}) status!:string;
   @ApiProperty() model!:string;
   @ApiProperty() modality!:string;
 }
