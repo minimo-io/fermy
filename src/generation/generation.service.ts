@@ -84,6 +84,10 @@ export class GenerationService {
   }
   async estimate(owner:string,model:string){const entry=models().find(m=>m.id===model);if(!entry)throw new NotFoundException('Unknown model');const row=(await this.db.query("SELECT count(*)::int AS samples,round(avg(compute_ms))::int AS mean_ms FROM generation_jobs WHERE account_id=$1 AND model=$2 AND status='succeeded' AND compute_ms IS NOT NULL",[owner,model])).rows[0];return {model,samples:row.samples,estimated_ms:row.mean_ms??null,available:entry.available};}
   async countDownload(owner:string,id:string){await this.db.query('UPDATE generation_jobs SET download_count=download_count+1 WHERE account_id=$1 AND id=$2',[owner,id]);}
+  async thumbnail(owner:string,id:string){
+    const row=(await this.db.query("SELECT result->>'thumbnail_base64' AS thumbnail FROM generation_jobs WHERE id=$1 AND account_id=$2 AND modality='image' AND status='succeeded' AND deleted_at IS NULL",[id,owner])).rows[0];if(!row)throw new NotFoundException('Image not found');
+    if(row.thumbnail)return {type:'image/webp',bytes:Buffer.from(row.thumbnail,'base64')};return this.output(owner,id);
+  }
   async output(owner:string,id:string) {
     const row=(await this.db.query("SELECT modality,result FROM generation_jobs WHERE account_id=$1 AND id=$2 AND status='succeeded'",[owner,id])).rows[0];
     if(row?.result?.transcript)return {type:'application/json',bytes:Buffer.from(JSON.stringify(row.result.transcript))};

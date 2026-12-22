@@ -277,6 +277,12 @@ if __name__ == "__main__":
         progress=Path(os.environ["FERMY_PROGRESS_PATH"])
         progress.write_text('{"stage":"running"}')
         output=execute(json.loads(Path(sys.argv[2]).read_text()))
+        if "png_base64" in output:
+            from PIL import Image
+            with Image.open(io.BytesIO(base64.b64decode(output["png_base64"]))) as image:
+                image.thumbnail((384,384))
+                thumb=io.BytesIO();image.convert("RGB").save(thumb,format="WEBP",quality=80)
+                if thumb.tell()<=256*1024:output["thumbnail_base64"]=base64.b64encode(thumb.getvalue()).decode("ascii")
         progress.write_text('{"stage":"saving"}')
         Path(sys.argv[3]).write_text(json.dumps(output))
     else:

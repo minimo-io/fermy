@@ -76,5 +76,5 @@ export class StudioService {
     if(!row)throw new NotFoundException('Prompt not found');return row;
   }
   async deletePrompt(owner:string,id:string){const row=(await this.db.query('DELETE FROM studio_prompts WHERE account_id=$1 AND id=$2 RETURNING id',[owner,id])).rows[0];if(!row)throw new NotFoundException('Prompt not found');return row;}
-  async statistics(owner:string){return (await this.db.query("SELECT model,status,count(*)::int AS count,COALESCE(round(avg(compute_ms))::int,0) AS average_ms FROM generation_jobs WHERE account_id=$1 GROUP BY model,status ORDER BY model,status",[owner])).rows;}
+  async statistics(owner:string){return (await this.db.query("SELECT modality,model,status,count(*)::int AS count,COALESCE(round(avg(compute_ms))::int,0) AS average_ms FROM generation_jobs WHERE account_id=$1 GROUP BY modality,model,status ORDER BY modality,model,status",[owner])).rows;}
 }

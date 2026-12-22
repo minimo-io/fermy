@@ -1,6 +1,6 @@
 <link rel="stylesheet" href="/assets/studio.css">
 <div id="fermy-studio">
-  <div class="studio-heading"><h1>Studio</h1><button id="new-generation" class="studio-primary" type="button">+ Generate image</button></div>
+  <div class="studio-heading"><h1>Studio</h1><div class="studio-actions"><button id="mini-apps-open" type="button">Mini apps</button><button id="new-generation" class="studio-primary" type="button">+ Generate image</button></div></div>
   <div class="studio-layout">
     <aside class="studio-rail" aria-label="Studio workspace">
       <button data-workspace="images" aria-pressed="true">▧ Images</button>
@@ -38,6 +38,11 @@
       <section id="workspace-settings" hidden><h2>Settings</h2><label>Appearance<select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label class="check"><input id="notifications" type="checkbox"> Completion notifications in browser</label><button id="notification-test" type="button">Test browser notification</button><div class="studio-actions"><label class="check"><input id="notify-telegram" type="checkbox"> Telegram</label><button id="test-telegram" type="button">Test Telegram</button><label class="check"><input id="notify-email" type="checkbox"> Email</label><button id="test-email" type="button">Test email</button></div><p id="notification-provision"></p><button id="notification-history-refresh" type="button">Refresh delivery history</button><div id="notification-history"></div><div class="studio-actions"><button id="sensitive-unlock" type="button">Unlock sensitive media</button><button id="sensitive-lock" type="button">Lock sensitive media</button></div><h3>Model availability / visibility</h3><div id="model-inventory"></div><section id="runtime-admin" hidden><h3>Inference runtime (admin)</h3><button id="runtime-refresh" type="button">Refresh runtime status</button><pre id="runtime-status" role="status"></pre><div id="runtime-models"></div></section><h3>Your generation statistics</h3><div id="statistics"></div><p><a href="/dashboard">Account and API keys</a> · <a href="/docs">API documentation</a></p></section>
     </div>
   </div>
+  <dialog id="mini-apps-modal" aria-labelledby="mini-app-heading">
+    <div class="workspace-heading"><h2 id="mini-app-heading">Mini apps</h2><button data-close="mini-apps-modal" type="button" aria-label="Close">×</button></div>
+    <p id="mini-app-status" role="status"></p><div class="studio-actions"><button data-mini-app="generate" type="button">Generate image</button><button data-mini-app="audio" type="button">Audio</button><button data-mini-app="video" type="button">Video</button><button data-mini-app="assets" type="button">Media library</button><button data-mini-app="tools" type="button">WebP converter</button><button data-mini-app="prompts" type="button">Prompt vault</button><button data-mini-app="queue" type="button">Queue</button></div>
+    <form action="/logout" method="post"><button type="submit">Lock Studio (sign out)</button></form>
+  </dialog>
   <dialog id="generation-modal" aria-labelledby="generation-title">
     <div class="workspace-heading"><h2 id="generation-title">Generate image</h2><button data-close="generation-modal" type="button" aria-label="Close">×</button></div>
     <section id="generation-run" hidden aria-live="polite">

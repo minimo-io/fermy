@@ -5,7 +5,7 @@ import { required, workerConfig } from '../config';
 class WorkerBusy extends Error {}
 const MAX_BYTES=29*1024*1024;
 type Job={id:string;account_id:string;modality:string;model:string;input:Record<string,unknown>};
-type InferenceResult={png_base64:string}|{wav_base64:string;audio_ms:number}|{mp4_base64:string;video_ms:number}|{transcript:{text:string;segments:unknown[]}};
+type InferenceResult={png_base64:string;thumbnail_base64?:string}|{wav_base64:string;audio_ms:number}|{mp4_base64:string;video_ms:number}|{transcript:{text:string;segments:unknown[]}};
 type Attachment={id:string;mime:string;base64:string};
 export function wavDuration(bytes:Buffer){
   if(bytes.length<44||bytes.toString('ascii',0,4)!=='RIFF'||bytes.toString('ascii',8,12)!=='WAVE'||bytes.readUInt32LE(4)!==bytes.length-8)throw new Error('Invalid WAV');
@@ -48,7 +48,9 @@ export async function runInference(job:Job,config:NonNullable<ReturnType<typeof 
   if(typeof data.png_base64!=='string'||!/^[A-Za-z0-9+/=]+$/.test(data.png_base64))throw new Error('Invalid image payload');
   const png=Buffer.from(data.png_base64,'base64');
   if(!png.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])))throw new Error('Invalid PNG');
-  return {png_base64:data.png_base64};
+  let thumbnail:string|undefined;
+  if(typeof data.thumbnail_base64==='string'&&data.thumbnail_base64.length<=350000&&/^[A-Za-z0-9+/=]+$/.test(data.thumbnail_base64)){const b=Buffer.from(data.thumbnail_base64,'base64');if(b.length<=256*1024&&b.toString('ascii',0,4)==='RIFF'&&b.toString('ascii',8,12)==='WEBP')thumbnail=data.thumbnail_base64;}
+  return {png_base64:data.png_base64,...(thumbnail?{thumbnail_base64:thumbnail}:{})};
 }
 export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof workerConfig>>) {
   const job=(await pool.query<Job>(`UPDATE generation_jobs SET status='running',started_at=now()

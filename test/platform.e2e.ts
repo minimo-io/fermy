@@ -15,7 +15,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
   process.env.INFERENCE_WORKER_TOKEN='test-only-token-not-production-123456';
   const app=await createApp();const f=app.getHttpAdapter().getInstance();await f.ready();
   const db=app.get(Db);
-  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')||url==='/v1/generation/tools/webp'?'192.0.2.20':'127.0.0.1'});
+  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')||url.includes('/thumbnail')||url==='/v1/generation/tools/webp'?'192.0.2.20':'127.0.0.1'});
   const origin={origin:process.env.PUBLIC_ORIGIN!};
   const signup=async()=>{
     const email='test-'+randomUUID()+'@example.test';
@@ -54,13 +54,17 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     // Test transport using a labeled fixture, never real provider credentials or GPU.
     const oldFetch=global.fetch;
     const fixture='iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNVsAAAAASUVORK5CYII=';
-    global.fetch=async()=>new Response(JSON.stringify({png_base64:fixture}),{status:200});
+    global.fetch=async()=>new Response(JSON.stringify({png_base64:fixture,thumbnail_base64:'UklGRiQAAABXRUJQVlA4IBgAAABQAQCdASoBAAEAAUAmJaQABHQAAORAAAA='}),{status:200});
     try{
       assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),true);
       assert.equal(await dispatchOne(db,{url:'http://127.0.0.1:8091',token:'test-only'}),false);
     }finally{global.fetch=oldFetch;}
     const completed=(await db.query('SELECT status FROM generation_jobs WHERE id=$1',[id])).rows[0];
     assert.equal(completed.status,'succeeded');
+    const thumbPath='/v1/generation/jobs/'+id+'/thumbnail';
+    assert.equal((await send('GET',thumbPath,{cookie:a.cookie})).headers['content-type'],'image/webp');
+    assert.equal((await send('GET',thumbPath,{cookie:b.cookie})).statusCode,404);
+
     const usage=(await db.query('SELECT * FROM inference_usage WHERE job_id=$1',[id])).rows;
     assert.equal(usage.length,1);assert.equal(usage[0].charge_micros,'0');assert.equal(usage[0].price_version,'free-v1');assert.equal(usage[0].output_count,1);
     assert.equal(Number(usage[0].pixel_steps),256*256);

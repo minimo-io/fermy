@@ -76,6 +76,7 @@ class GenerationController {
   @Patch('prompts/:id') updatePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Body() body:PromptInput){return this.studio.updatePrompt(req.principal!.id,id,body);}
   @Delete('prompts/:id') deletePrompt(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.studio.deletePrompt(req.principal!.id,id);}
   @Get('statistics') statistics(@Req() req:LabRequest){return this.studio.statistics(req.principal!.id);}
+  @Get('jobs/:id/thumbnail') async thumbnail(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Res() reply:FastifyReply){await this.preferences.assertJob(req,id);const media=await this.generation.thumbnail(req.principal!.id,id);return reply.type(media.type).send(media.bytes);}
   @Get('jobs/:id/output') @ApiQuery({name:'download',required:false,type:String,description:'Set to 1 to download the output as an attachment'}) async output(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string,@Query('download') download:string,@Res() reply:FastifyReply){
     await this.preferences.assertJob(req,id);const output=await this.generation.output(req.principal!.id,id);
     if(download==='1'){await this.generation.countDownload(req.principal!.id,id);reply.header('Content-Disposition','attachment; filename="'+id+'.'+(output.type==='image/png'?'png':output.type==='audio/wav'?'wav':output.type==='video/mp4'?'mp4':'json')+'"');}

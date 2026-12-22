@@ -43,7 +43,7 @@ try{
  await cdp('Network.setCookie',{name:'lab_session',value:token,url:origin,httpOnly:true,sameSite:'Strict'});
  await go('/dashboard','main h1');await cap('05-dashboard');
  await go('/studio','#workspace-images');await until(()=>evaluate('document.querySelector("#model").options.length>0'),'Studio model catalog');await cap('06-studio-gallery');
- await click('#new-generation');await cap('07-studio-image');
+ await click('#mini-apps-open');await cap('19-studio-mini-apps');await click('[data-mini-app="generate"]');await cap('07-studio-image');
  await evaluate("document.querySelector('#prompt').value='CI progress fixture';document.querySelector('#generation-collection').value='CI collection';document.querySelector('#prompt').dispatchEvent(new Event('input',{bubbles:true}))");
  await sleep(1200);if(!await evaluate("fetch('/v1/generation/draft').then(r=>r.json()).then(x=>x.draft?.prompt==='CI progress fixture')"))throw Error('Draft not persisted: '+await evaluate("document.querySelector('#studio-message').textContent"));
  await click('#generate');await until(()=>evaluate("document.querySelector('#generation-modal').open&&!document.querySelector('#generation-run').hidden"),'generation progress modal');
