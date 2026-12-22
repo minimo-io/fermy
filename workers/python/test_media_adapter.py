@@ -9,7 +9,7 @@ import sys
 import json
 from pathlib import Path
 from unittest.mock import patch
-from media_adapter import run_media, run_image_command
+from media_adapter import run_media, run_image_command, mflux_references
 
 class MediaTests(unittest.TestCase):
     def test_real_command_step_reporting(self):
@@ -20,6 +20,18 @@ class MediaTests(unittest.TestCase):
                 self.assertEqual(json.loads(progress.read_text()),{"stage":"denoising","step":4,"total":4})
                 with self.assertRaises(RuntimeError):
                     run_image_command([sys.executable,"-c","raise SystemExit(1)"],4)
+    def test_mflux_native_reference_command(self):
+        data={"prompt":"fixture","width":768,"height":768,"steps":4,"seed":7,"strength":.65,"referenceIds":["fixture"]}
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ,{"MFLUX_FLUX2_MODEL_PATH":tmp,"ENABLE_MFLUX_FLUX2":"true","ENABLE_STUDIO_MEDIA":"mflux-flux2-edit"}), patch("media_adapter.shutil.which",side_effect=lambda x:x), patch("media_adapter.extract_assets",return_value={}), patch("media_adapter.source",return_value="/fixture/ref.png"), patch("media_adapter.run_image_command",side_effect=RuntimeError("fixture stops before inference")) as run:
+            with self.assertRaises(RuntimeError): mflux_references({"model":"mflux-flux2"},data)
+            args,steps=run.call_args.args
+            self.assertEqual(args[0],"mflux-generate-flux2")
+            self.assertEqual(args[-3:],["--image","/fixture/ref.png","0.65"])
+            self.assertEqual(steps,4)
+            with self.assertRaises(RuntimeError): mflux_references({"model":"mflux-flux2-edit"},data)
+            args,steps=run.call_args.args
+            self.assertEqual(args[0],"mflux-generate-flux2-edit")
+            self.assertEqual(args[-2:],["--image-paths","/fixture/ref.png"])
     def test_trim_audio(self):
         os.environ["ENABLE_STUDIO_MEDIA"]="ffmpeg-audio"
         out=io.BytesIO()
