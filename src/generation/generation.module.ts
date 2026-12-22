@@ -5,7 +5,7 @@ import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
 import { ImageInput, ImageDraft, JobReceipt, SpeechInput } from './generation.dto';
 import { GenerationService, models } from './generation.service';
 import { MediaService } from './media.service';
-import { AssetInput, AssetFavoriteInput, MediaInput } from './media.dto';
+import { AssetInput, AssetFavoriteInput, MediaInput, WebpInput } from './media.dto';
 import { plainToInstance } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { BadRequestException, ConflictException, ForbiddenException, ServiceUnavailableException } from '@nestjs/common';
@@ -31,6 +31,15 @@ class GenerationController {
   }
   @Post('video/:model') @ApiHeader({name:'idempotency-key',required:false,description:'Optional request deduplication key'}) @HttpCode(202) @ApiAcceptedResponse({type:JobReceipt})
   async video(@Req() req:LabRequest,@Param('model') model:string,@Body() body:MediaInput,@Headers('idempotency-key') key?:string){if(body.sourceId)await this.preferences.assertAsset(req,body.sourceId);if(body.soundtrackId)await this.preferences.assertAsset(req,body.soundtrackId);return this.generation.submitMedia(req.principal!.id,req.auditId,'video',model,body,key);}
+  @Post('tools/webp') @HttpCode(200) async webp(@Body() body:WebpInput){
+    const config=workerConfig();if(!config)throw new ServiceUnavailableException('Private converter unavailable');
+    const bytes=Buffer.from(body.base64,'base64');if(!bytes.length||bytes.length>20*1024*1024||bytes.toString('base64')!==body.base64)throw new BadRequestException('Invalid image bytes');
+    let response:Response;try{response=await fetch(config.url+'/tools/webp',{method:'POST',headers:{Authorization:'Bearer '+config.token,'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(50000)});}catch{throw new ServiceUnavailableException('Private converter unavailable');}
+    if(response.status===429)throw new ServiceUnavailableException('Converter busy');if(!response.ok)throw new BadRequestException('Image conversion failed');
+    const result=await response.json();if(typeof result.base64!=='string'||result.base64.length>27962028||!['lossless','lossy'].includes(result.mode)||body.mode!=='auto'&&result.mode!==body.mode)throw new ServiceUnavailableException('Invalid converter output');
+    const out=Buffer.from(result.base64,'base64');if(out.length<12||out.length>20*1024*1024||out.toString('ascii',0,4)!=='RIFF'||out.toString('ascii',8,12)!=='WEBP')throw new ServiceUnavailableException('Invalid converter output');
+    return {base64:result.base64,mode:result.mode};
+  }
   @Get('assets') async assets(@Req() req:LabRequest){return this.media.list(req.principal!.id,await this.preferences.unlocked(req));}
   @Post('assets') asset(@Req() req:LabRequest,@Body() body:AssetInput){return this.media.upload(req.principal!.id,body);}
   @Post('assets/from-job/:id') async fromJob(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){await this.preferences.assertJob(req,id);return this.media.fromJob(req.principal!.id,id);}

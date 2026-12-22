@@ -29,3 +29,9 @@ export class MediaInput {
 }
 
 export class AssetFavoriteInput { @ApiProperty() @IsBoolean() favorite!:boolean; }
+
+export class WebpInput {
+  @ApiProperty() @IsString() @Length(1,27962028) base64!:string;
+  @ApiProperty({enum:['auto','lossless','lossy']}) @IsIn(['auto','lossless','lossy']) mode!:string;
+  @ApiProperty({minimum:1,maximum:100}) @IsInt() @Min(1) @Max(100) quality!:number;
+}

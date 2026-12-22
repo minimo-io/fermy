@@ -24,6 +24,7 @@ if len(TOKEN) < 32:
     raise RuntimeError("Worker token must have at least 32 characters")
 MODEL_PATH = os.environ.get("FLUX2_MODEL_PATH")  # approved local FLUX.2 Klein snapshot
 LOCK = threading.Lock()
+WEBP_LOCK = threading.Lock()
 MANAGEMENT = ModelManagement(LOCK)
 PIPELINE = None
 ACTIVE = {}
@@ -215,7 +216,25 @@ class Handler(BaseHTTPRequestHandler):
         with ACTIVE_LOCK: active=len(ACTIVE)
         return self.respond(200,{"platform":platform.system(),"architecture":platform.machine(),"cpu_count":os.cpu_count(),"active":active,"scratch_total_bytes":usage.total,"scratch_free_bytes":usage.free,"models":configured,"management":MANAGEMENT.status()})
 
+    def webp(self):
+        if not self.authorized(): return self.respond(401,{"error":"unauthorized"})
+        try:
+            size=int(self.headers.get("Content-Length","0"))
+            if not 0<size<=29*1024*1024: raise ValueError()
+        except ValueError: return self.respond(400,{"error":"invalid input"})
+        if not WEBP_LOCK.acquire(blocking=False): return self.respond(429,{"error":"converter busy"})
+        try:
+            with tempfile.TemporaryDirectory(prefix="fermy-webp-") as tmp:
+                req=Path(tmp)/"request.json";out=Path(tmp)/"result.json"
+                req.write_bytes(self.rfile.read(size))
+                subprocess.run([sys.executable,str(Path(__file__).with_name("webp_adapter.py")),str(req),str(out)],check=True,timeout=45,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                if out.stat().st_size>29*1024*1024: raise ValueError()
+                return self.respond(200,json.loads(out.read_text()))
+        except Exception: return self.respond(400,{"error":"conversion failed"})
+        finally: WEBP_LOCK.release()
+
     def do_POST(self):
+        if self.path=="/tools/webp":return self.webp()
         managed=re.fullmatch(r"/management/models/([a-z0-9-]+)/(install|delete)",self.path)
         if managed:
             if not self.authorized():return self.respond(401,{"error":"unauthorized"})

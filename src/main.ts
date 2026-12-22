@@ -22,7 +22,7 @@ export async function createApp(){
   await installMetering(app.getHttpAdapter().getInstance(),app.get(Db));
   await app.register(rateLimit,{max:120,timeWindow:'1 minute',global:true});
   const fastify=app.getHttpAdapter().getInstance();
-  fastify.addHook('onRoute',route=>{if(route.method==='POST'&&route.url==='/v1/generation/assets')route.bodyLimit=29*1024*1024;});
+  fastify.addHook('onRoute',route=>{if(route.method==='POST'&&['/v1/generation/assets','/v1/generation/tools/webp'].includes(route.url))route.bodyLimit=29*1024*1024;});
   fastify.addHook('onRequest',async(req,reply)=>{
     reply.header('X-Content-Type-Options','nosniff').header('Referrer-Policy','same-origin').header('X-Frame-Options','DENY');
     if(!req.url.startsWith('/assets/'))reply.header('Cache-Control','private, no-store');

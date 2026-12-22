@@ -15,7 +15,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
   process.env.INFERENCE_WORKER_TOKEN='test-only-token-not-production-123456';
   const app=await createApp();const f=app.getHttpAdapter().getInstance();await f.ready();
   const db=app.get(Db);
-  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')?'192.0.2.20':'127.0.0.1'});
+  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')||url==='/v1/generation/tools/webp'?'192.0.2.20':'127.0.0.1'});
   const origin={origin:process.env.PUBLIC_ORIGIN!};
   const signup=async()=>{
     const email='test-'+randomUUID()+'@example.test';
@@ -117,6 +117,11 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     largeWav.writeUInt32LE(largeWav.length-8,4);largeWav.writeUInt32LE(largeWav.length-44,40);
     const large=await send('POST',assets,own,{name:'large.wav',mime:'audio/wav',base64:largeWav.toString('base64')});
     assert.equal(large.statusCode,201,large.body);
+    const webpPath='/v1/generation/tools/webp';
+    assert.equal((await send('POST',webpPath,{}, {base64:fixture,mode:'lossless',quality:85})).statusCode,401);
+    const webpFixture=Buffer.from('524946460400000057454250','hex').toString('base64');
+    global.fetch=async()=>new Response(JSON.stringify({base64:webpFixture,mode:'lossless'}),{status:200});
+    try{assert.equal((await send('POST',webpPath,own,{base64:fixture,mode:'lossless',quality:85})).json().mode,'lossless');}finally{global.fetch=oldFetch;}
     const ref=await send('POST',assets+'/from-job/'+id,own,{});assert.equal(ref.statusCode,201,ref.body);
     process.env.ENABLE_STUDIO_MEDIA='ffmpeg-audio,whisper,ltx-video,mflux-flux2-edit';
     const edit='/v1/generation/audio/ffmpeg-audio';

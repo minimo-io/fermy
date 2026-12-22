@@ -35,6 +35,11 @@ jobs:
       - run: npm run test:e2e
       - run: python3 -m py_compile workers/python/server.py workers/python/media_adapter.py
       - run: cd workers/python && python3 -m unittest test_media_adapter.MediaTests.test_real_command_step_reporting test_media_adapter.MediaTests.test_mflux_native_reference_command
+      - name: Lossless WebP acceptance
+        run: |
+          python3 -m venv /tmp/fermy-pillow
+          /tmp/fermy-pillow/bin/pip install Pillow==13.0.0
+          cd workers/python && /tmp/fermy-pillow/bin/python -m unittest test_webp_adapter
       - name: Browser smoke and UI captures
         run: node scripts/capture-ui.mjs
       - name: Upload UI captures
