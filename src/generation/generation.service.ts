@@ -14,6 +14,27 @@ export const models = ():Array<{id:string;modality:string;available:boolean;capa
   ...mediaModels.map(m=>({id:m.id,modality:m.modality,available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.operations,checkpoint:m.checkpoint,defaults:{}})),
   {id:'macos-speech',modality:'audio',available:!!workerConfig()&&process.env.ENABLE_MACOS_SPEECH==='true',capabilities:['text-to-speech'],defaults:{speedPercent:100}},
 ];
+type RuntimeModel={id:string;ready?:boolean;local_checkpoint?:boolean;managed?:boolean;bytes?:number;reason?:string};
+let readinessCache:{url:string;at:number;rows:RuntimeModel[]}|undefined;
+let readinessPending:Promise<RuntimeModel[]|null>|undefined;
+export function clearModelReadiness(){readinessCache=undefined;}
+async function runtimeReadiness():Promise<RuntimeModel[]|null>{
+  const config=workerConfig();if(!config)return null;
+  if(readinessCache?.url===config.url&&Date.now()-readinessCache.at<4000)return readinessCache.rows;
+  if(readinessPending)return readinessPending;
+  readinessPending=(async()=>{try{
+    const r=await fetch(config.url+'/management/status',{headers:{Authorization:'Bearer '+config.token},redirect:'error',signal:AbortSignal.timeout(3000)});
+    if(!r.ok)return null;const data=await r.json();if(!Array.isArray(data.models))return null;
+    const rows=data.models.filter((m:any)=>typeof m?.id==='string').map((m:any)=>({id:m.id,ready:m.ready===true,managed:m.managed===true,bytes:Number.isSafeInteger(m.bytes)&&m.bytes>=0?m.bytes:0,reason:typeof m.reason==='string'?m.reason.slice(0,100):undefined}));
+    readinessCache={url:config.url,at:Date.now(),rows};return rows;
+  }catch{return null;}finally{readinessPending=undefined;}})();
+  return readinessPending;
+}
+export async function modelCatalog(){
+  const readiness=await runtimeReadiness();
+  return models().map(m=>{const r=readiness?.find(x=>x.id===m.id);const extra=additionalImages.find(x=>x.id===m.id);const family=m.id.includes('flux')?'FLUX':m.id.includes('moss')?'MOSS':m.id.includes('qwen')?'Qwen':m.modality==='audio'?'Audio':'Video';return {...m,family,configured:m.available,available:m.available&&r?.ready===true,readiness:!m.available?'disabled':!readiness?'offline':r?.ready?'ready':'not-installed',managed:r?.managed===true,storage_bytes:r?.bytes??0,maxReferences:extra?.maxRefs??(m.id==='mflux-flux2-edit'?4:m.id==='mflux-flux2'?1:0),requiresReferences:extra?.required??m.id==='mflux-flux2-edit',runtime:m.id.startsWith('mflux')?'mflux · Apple Silicon':m.modality==='image' && m.id!=='flux-2'?'stable-diffusion.cpp':m.id==='macos-speech'?'macOS Speech':m.id.startsWith('ffmpeg')?'FFmpeg':'Private Python worker'};});
+}
+async function assertModelReady(id:string){const rows=await runtimeReadiness();if(!rows)throw new ServiceUnavailableException('Inference worker unavailable');if(!rows.find(m=>m.id===id)?.ready)throw new ConflictException('Model is not installed or runtime is unavailable');}
 @Injectable()
 export class GenerationService {
   constructor(private readonly db: Db) {}
@@ -22,8 +43,8 @@ export class GenerationService {
     if(!entry)throw new NotFoundException('Unknown image model');
     if(!entry.available)throw new ServiceUnavailableException('Inference worker not configured');
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
-    const refs=body.referenceIds??[],extra=additionalImages.find(m=>m.id===model);const max=extra?.maxRefs??(model==='mflux-flux2-edit'?4:model==='mflux-flux2'?1:0);if(refs.length>max||(extra?.required||model==='mflux-flux2-edit')&&!refs.length)throw new BadRequestException('Invalid reference count for model');if(!extra&&(body.steps??4)>30)throw new BadRequestException('Maximum 30 steps for this model');if((body.cfg!=null&&!entry.capabilities.includes('cfg'))||(body.negativePrompt!=null&&!entry.capabilities.includes('negative-prompt'))||(body.offload!=null&&!entry.capabilities.includes('offload')))throw new BadRequestException('Unsupported model option');
-    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.75}:{}),...(body.cfg!=null?{cfg:body.cfg}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(body.offload!=null?{offload:body.offload}:{})};
+    const refs=body.referenceIds??[],extra=additionalImages.find(m=>m.id===model);const max=extra?.maxRefs??(model==='mflux-flux2-edit'?4:model==='mflux-flux2'?1:0);if(refs.length>max||(extra?.required||model==='mflux-flux2-edit')&&!refs.length)throw new BadRequestException('Invalid reference count for model');if((body.cfg!=null&&!entry.capabilities.includes('cfg'))||(body.negativePrompt!=null&&!entry.capabilities.includes('negative-prompt'))||(body.offload!=null&&!entry.capabilities.includes('offload')))throw new BadRequestException('Unsupported model option');
+    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.4}:{}),...(body.cfg!=null?{cfg:body.cfg}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(body.offload!=null?{offload:body.offload}:{})};
     return this.admit(owner,requestId,'image',model,input,key,body.collection?.trim()??'');
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){
@@ -70,15 +91,16 @@ export class GenerationService {
         delete job.input_hash;
         return job;
       }
+      await assertModelReady(model);
       const stats=(await conn.query("SELECT count(*) FILTER(WHERE status IN ('queued','running'))::int AS pending, count(*) FILTER(WHERE account_id=$1 AND status IN ('queued','running'))::int AS owned_pending, count(*) FILTER(WHERE account_id=$1 AND created_at>now()-interval '1 day')::int AS daily FROM generation_jobs",[owner])).rows[0];
-      if(stats.pending>=100 || stats.owned_pending>=3 || stats.daily>=20) throw new HttpException('Free-tier generation limit reached',429);
+      if(stats.pending>=100 || stats.owned_pending>=21 || stats.daily>=100) throw new HttpException('Free-tier generation limit reached',429);
       job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash,sensitive,collection) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash,sensitive,collection])).rows[0];
       await conn.query('COMMIT');
       return job;
     } catch(e) { await conn.query('ROLLBACK'); throw e; } finally { conn.release(); }
   }
   async status(owner:string,id:string) {
-    const row=(await this.db.query('SELECT id,status,modality,model,error,progress,cancel_requested_at,created_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND id=$2',[owner,id])).rows[0];
+    const row=(await this.db.query('SELECT id,status,modality,model,error,progress,progress_events,cancel_requested_at,created_at,started_at,finished_at,compute_ms,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND id=$2',[owner,id])).rows[0];
     if(!row) throw new NotFoundException('Job not found');
     return {...row,output:row.has_output?'/v1/generation/jobs/'+id+'/output':null};
   }
@@ -96,6 +118,6 @@ export class GenerationService {
     return {type:row.result.wav_base64?'audio/wav':row.result.mp4_base64?'video/mp4':'image/png',bytes:Buffer.from(encoded,'base64')};
   }
   async history(owner:string,unlocked=false) {
-    return (await this.db.query("SELECT id,status,modality,model,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,collection,sensitive,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner,unlocked])).rows;
+    return (await this.db.query("SELECT id,status,modality,model,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,collection,sensitive,error,progress,progress_events,cancel_requested_at,created_at,queue_at,started_at,finished_at,compute_ms,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 200",[owner,unlocked])).rows;
   }
 }

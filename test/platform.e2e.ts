@@ -1,3 +1,4 @@
+import { runtimeFixture } from './runtime-fixture';
 import { dispatchNotification } from '../src/generation/notifications';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -11,11 +12,11 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
   assert.ok(new URL(process.env.DATABASE_URL).pathname.endsWith('_test'),'Refusing to run integration tests unless the database name ends in _test');
   process.env.PUBLIC_ORIGIN='http://localhost:3000';
   process.env.SIGNUP_ENABLED='true';
-  process.env.INFERENCE_WORKER_URL='http://127.0.0.1:8091';
+  const runtime=await runtimeFixture();process.env.INFERENCE_WORKER_URL=runtime.url;
   process.env.INFERENCE_WORKER_TOKEN='test-only-token-not-production-123456';
   const app=await createApp();const f=app.getHttpAdapter().getInstance();await f.ready();
   const db=app.get(Db);
-  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')||url.includes('/thumbnail')||url==='/v1/generation/tools/webp'?'192.0.2.20':'127.0.0.1'});
+  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:headers.range||url==='/v1/generation/draft'||url.includes('/references')||url.includes('/related')||url.includes('/thumbnail')||url==='/v1/generation/tools/webp'?'192.0.2.20':'127.0.0.1'});
   const origin={origin:process.env.PUBLIC_ORIGIN!};
   const signup=async()=>{
     const email='test-'+randomUUID()+'@example.test';
@@ -70,6 +71,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal(Number(usage[0].pixel_steps),256*256);
     const ownOutput=await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:a.cookie});
     assert.equal(ownOutput.statusCode,200);assert.equal(ownOutput.headers['content-type'],'image/png');
+    const ranged=await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:a.cookie,range:'bytes=0-7'});assert.equal(ranged.statusCode,206);assert.equal(ranged.rawPayload.length,8);
     assert.equal((await send('GET','/v1/generation/jobs/'+id+'/output',{cookie:b.cookie})).statusCode,404);
     const gallery='/v1/generation/gallery';
     const own={...origin,cookie:a.cookie},foreign={...origin,cookie:b.cookie};
@@ -254,5 +256,5 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal((await send('GET','/v1/generation/models',auth)).statusCode,401);
     assert.equal((await send('POST','/logout',{...origin,cookie:a.cookie})).statusCode,303);
     assert.equal((await send('GET','/studio',{cookie:a.cookie})).statusCode,303);
-  }finally{await app.close();}
+  }finally{await app.close();await runtime.close();}
 });

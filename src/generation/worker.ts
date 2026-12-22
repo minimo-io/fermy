@@ -53,7 +53,7 @@ export async function runInference(job:Job,config:NonNullable<ReturnType<typeof 
   return {png_base64:data.png_base64,...(thumbnail?{thumbnail_base64:thumbnail}:{})};
 }
 export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof workerConfig>>) {
-  const job=(await pool.query<Job>(`UPDATE generation_jobs SET status='running',started_at=now()
+  const job=(await pool.query<Job>(`UPDATE generation_jobs SET status='running',started_at=now(),progress_events=jsonb_build_array(jsonb_build_object('at',now(),'state',jsonb_build_object('stage','running')))
         WHERE id=(SELECT id FROM generation_jobs WHERE status='queued' ORDER BY queue_at,id FOR UPDATE SKIP LOCKED LIMIT 1)
         RETURNING id,account_id,modality,model,input`)).rows[0];
   if(!job)return false;
@@ -64,7 +64,7 @@ export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof
     const row=(await pool.query("SELECT cancel_requested_at FROM generation_jobs WHERE id=$1 AND status='running'",[job.id])).rows[0];if(!row)return;
     const headers={Authorization:'Bearer '+config.token};
     if(row.cancel_requested_at){if(!cancelledSent){const r=await fetch(config.url+'/jobs/'+job.id+'/cancel',{method:'POST',headers,signal:AbortSignal.timeout(3000)});cancelledSent=r.ok;}}
-    const response=await fetch(config.url+'/jobs/'+job.id,{headers,signal:AbortSignal.timeout(3000)});if(response.ok){const p=await response.json();if(typeof p.stage==='string'&&['preparing','running','denoising','speech','saving'].includes(p.stage)){const progress={stage:p.stage,...(Number.isInteger(p.step)&&Number.isInteger(p.total)&&p.step>=0&&p.total>0&&p.step<=p.total&&p.total<=1000?{step:p.step,total:p.total}:{})};await pool.query("UPDATE generation_jobs SET progress=$2 WHERE id=$1 AND status='running'",[job.id,JSON.stringify(progress)]);}}
+    const response=await fetch(config.url+'/jobs/'+job.id,{headers,signal:AbortSignal.timeout(3000)});if(response.ok){const p=await response.json();if(typeof p.stage==='string'&&['preparing','running','denoising','speech','saving'].includes(p.stage)){const progress={stage:p.stage,...(Number.isInteger(p.step)&&Number.isInteger(p.total)&&p.step>=0&&p.total>0&&p.step<=p.total&&p.total<=1000?{step:p.step,total:p.total}:{})};await pool.query("UPDATE generation_jobs SET progress=$2,progress_events=CASE WHEN progress IS DISTINCT FROM $2::jsonb AND jsonb_array_length(progress_events)<220 THEN progress_events||jsonb_build_array(jsonb_build_object('at',now(),'state',$2::jsonb)) ELSE progress_events END WHERE id=$1 AND status='running'",[job.id,JSON.stringify(progress)]);}}
   }catch{}finally{polling=false;}})();},2000);poll.unref();
   try{
     const ids=[...new Set([...(Array.isArray(job.input.referenceIds)?job.input.referenceIds:[]),job.input.sourceId,job.input.soundtrackId].filter((x):x is string=>typeof x==='string'))];
@@ -79,6 +79,10 @@ export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof
   await pool.query(`WITH completed AS (
     UPDATE generation_jobs SET status=CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE $2 END,result=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $3::jsonb END,error=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $4 END,finished_at=now(),compute_ms=$5
     WHERE id=$1 AND status='running' RETURNING *
+  ), auto_media AS (
+    INSERT INTO studio_assets(account_id,name,mime,content,source_job_id,sensitive,auto_generated)
+    SELECT account_id,id::text||CASE WHEN modality='audio' THEN '.wav' ELSE '.mp4' END,CASE WHEN modality='audio' THEN 'audio/wav' ELSE 'video/mp4' END,decode(COALESCE(result->>'wav_base64',result->>'mp4_base64'),'base64'),id,sensitive,true FROM completed WHERE status='succeeded' AND modality IN ('audio','video') AND COALESCE(result->>'wav_base64',result->>'mp4_base64') IS NOT NULL
+    ON CONFLICT DO NOTHING RETURNING id
   ) INSERT INTO inference_usage(job_id,account_id,modality,model,outcome,elapsed_ms,output_count,pixel_steps,audio_ms,video_ms)
   SELECT id,account_id,modality,model,status,compute_ms,CASE WHEN status='cancelled' THEN 0 ELSE $6::int END,CASE WHEN status='cancelled' THEN 0 ELSE $7::bigint END,CASE WHEN status='cancelled' THEN 0 ELSE $8::bigint END,CASE WHEN status='cancelled' THEN 0 ELSE $9::bigint END FROM completed`,
     [job.id,result?'succeeded':'failed',result?JSON.stringify(result):null,result?null:'Inference failed',elapsed,result?1:0,pixels,audioMs,videoMs]);

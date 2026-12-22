@@ -9,9 +9,11 @@ import { createRequire } from 'node:module';
 const require=createRequire(import.meta.url);
 const {createApp}=require('../dist/src/main.js');
 const {Db}=require('../dist/src/db/db.module.js');
+const {runtimeFixture}=require('../dist/test/runtime-fixture.js');
 if(!process.env.DATABASE_URL||!new URL(process.env.DATABASE_URL).pathname.endsWith('_test'))throw Error('A disposable test database is required');
 const origin='http://127.0.0.1:3187';
 Object.assign(process.env,{PUBLIC_ORIGIN:origin,SIGNUP_ENABLED:'true',INFERENCE_WORKER_URL:'http://127.0.0.1:8099',INFERENCE_WORKER_TOKEN:'capture-fixture-token-no-real-inference',ENABLE_STUDIO_MEDIA:'kokoro,whisper,ltx-video,ffmpeg-audio,ffmpeg-video,mflux-flux2-edit'});
+const runtime=await runtimeFixture();process.env.INFERENCE_WORKER_URL=runtime.url;
 const app=await createApp(),profile=mkdtempSync(join(tmpdir(),'fermy-capture-'));
 const out=process.env.SCREENSHOT_DIR||'screenshots';mkdirSync(out,{recursive:true});
 let chrome,ws;
@@ -46,6 +48,8 @@ try{
  await click('#mini-apps-open');await cap('19-studio-mini-apps');await click('[data-mini-app="generate"]');await cap('07-studio-image');
  await evaluate("document.querySelector('#prompt').value='CI progress fixture';document.querySelector('#generation-collection').value='CI collection';document.querySelector('#prompt').dispatchEvent(new Event('input',{bubbles:true}))");
  await sleep(1200);if(!await evaluate("fetch('/v1/generation/draft').then(r=>r.json()).then(x=>x.draft?.prompt==='CI progress fixture')"))throw Error('Draft not persisted: '+await evaluate("document.querySelector('#studio-message').textContent"));
+ await evaluate("document.querySelector('#generation-resolution').value='1024';document.querySelector('#generation-ratio').value='1024,576';resizeGeneration()");
+ if(!await evaluate("document.querySelector('#width').value==='1024'&&document.querySelector('#height').value==='576'"))throw Error('Resolution preset mismatch');
  await click('#generate');await until(()=>evaluate("document.querySelector('#generation-modal').open&&!document.querySelector('#generation-run').hidden"),'generation progress modal');
  const job=await until(()=>evaluate("fetch('/v1/generation/jobs').then(r=>r.json()).then(x=>x.find(j=>j.input?.prompt==='CI progress fixture')?.id)"),'queued fixture');
  const db=app.get(Db);
@@ -57,6 +61,10 @@ try{
  await cap('18-studio-completed');
 
  await click('[data-close="generation-modal"]');
+ await evaluate('refreshGallery()');
+ await evaluate('openImage('+JSON.stringify(job)+')');await click('#lb-info-open');if(!await evaluate("!document.querySelector('#lb-info').hidden"))throw Error('Image info missing');await cap('20-studio-image-info');
+ await click('#lb-info-back');await click('#lb-edit');if(!await evaluate("document.querySelector('#edit-model-modal').open"))throw Error('Edit model picker missing');await cap('21-studio-edit-model');await click('[data-close="edit-model-modal"]');await click('[data-close="lightbox"]');
+ await click('[data-workspace="assets"]');await click('#open-media-library');await until(()=>evaluate("document.querySelector('#media-picker-grid .media-tile')!==null"),'unified media picker');await cap('22-studio-media-picker');await click('[data-close="media-picker"]');
  await click('[data-workspace="audio"]');await cap('08-studio-audio');
  await click('[data-workspace="video"]');await cap('09-studio-video');
  await click('[data-workspace="assets"]');await cap('10-studio-media');
@@ -66,4 +74,4 @@ try{
  await click('[data-workspace="settings"]');await cap('14-studio-settings');
  await viewport(390,844,true);await go('/docs','.docs-operation');await cap('15-docs-mobile');await click('#docs-mobile-toggle');if(!await evaluate('document.querySelector("#docs-mobile-toggle").getAttribute("aria-expanded")==="true"'))throw Error('Mobile navigation did not open');await cap('16-docs-mobile-navigation');
  if(errors.length)throw Error('Browser exceptions: '+errors.join(', '));
-}finally{ws?.close();chrome?.kill();await app.close();await sleep(300);rmSync(profile,{recursive:true,force:true});}
+}finally{ws?.close();chrome?.kill();await app.close();await runtime.close();await sleep(300);rmSync(profile,{recursive:true,force:true});}

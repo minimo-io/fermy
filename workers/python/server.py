@@ -40,9 +40,9 @@ def validate(body):
     if not isinstance(data["prompt"], str) or not 1 <= len(data["prompt"].strip()) <= 4000:
         raise ValueError("Invalid prompt")
     for name in ("width", "height"):
-        if type(data[name]) is not int or not 256 <= data[name] <= 1024 or data[name] % 16:
+        if type(data[name]) is not int or not 256 <= data[name] <= 2048 or data[name] % 16:
             raise ValueError("Invalid dimensions")
-    if type(data["steps"]) is not int or not 1 <= data["steps"] <= 30:
+    if type(data["steps"]) is not int or not 1 <= data["steps"] <= 200:
         raise ValueError("Invalid steps")
     if data["seed"] is not None and (type(data["seed"]) is not int or not 0 <= data["seed"] <= 2147483647):
         raise ValueError("Invalid seed")
@@ -203,15 +203,19 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 value=os.environ.get(var)
                 ready=bool(value and Path(value).exists())
-            configured.append({"id":name,"local_checkpoint":ready,"managed":approval(name) is not None})
+            command={"mflux-flux2":"mflux-generate-flux2","mflux-flux2-edit":"mflux-generate-flux2-edit","mflux-flux3":"mflux-generate-flux3","mflux-flux3-edit":"mflux-generate-flux3-edit"}.get(name)
+            ready=ready and (bool(shutil.which(command)) if command else True)
+            if name in MODELS:ready=ready and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":approval(name) is not None})
         for name in IMAGE_MODELS:
             if name.startswith("mflux-"):continue
             group=name.removesuffix("-edit").upper().replace("-","_")
             keys=["DIFFUSION","VAE"]+ (["CLIP","T5"] if group=="FLUX1" else ["ENCODER"])
             if group=="MOSS_IMAGE":keys+=["TOKENIZER"]+(["VISION"] if name.endswith("-edit") else [])
             ready=all(Path(os.environ["STUDIO_SD_"+group+"_"+key]).is_file() if os.environ.get("STUDIO_SD_"+group+"_"+key) else False for key in keys)
-            configured.append({"id":name,"local_checkpoint":ready,"managed":False})
-        configured.append({"id":"macos-speech","local_checkpoint":bool(shutil.which("say")),"managed":False})
+            ready=ready and bool(shutil.which("sd-cli"))
+            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":False})
+        configured.append({"id":"macos-speech","local_checkpoint":bool(shutil.which("say")),"ready":bool(shutil.which("say") and shutil.which("ffmpeg")),"managed":False})
         usage=shutil.disk_usage(os.environ.get("TMPDIR",tempfile.gettempdir()))
         with ACTIVE_LOCK: active=len(ACTIVE)
         return self.respond(200,{"platform":platform.system(),"architecture":platform.machine(),"cpu_count":os.cpu_count(),"active":active,"scratch_total_bytes":usage.total,"scratch_free_bytes":usage.free,"models":configured,"management":MANAGEMENT.status()})

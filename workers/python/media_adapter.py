@@ -171,7 +171,7 @@ def mflux_references(body, data):
         output=work/"output.png"
         args=[command,"--model",checkpoint,"--base-model","flux2-klein-4b","--prompt="+data["prompt"],"--output",str(output),"--width",str(data["width"]),"--height",str(data["height"]),"--steps",str(data["steps"]),"--seed",str(data["seed"] if data["seed"] is not None else int.from_bytes(os.urandom(4),"big")%2**31)]
         if model.endswith("-edit"): args+=["--image-paths",*paths]
-        else: args+=["--image",paths[0],str(number(data.get("strength",.75),0,1))]
+        else: args+=["--image",paths[0],str(number(data.get("strength",.4),0,1))]
         run_image_command(args,data["steps"])
         from PIL import Image
         with Image.open(output) as img:
@@ -193,14 +193,14 @@ def run_image(body):
     if not isinstance(d,dict) or set(d)-{"prompt","width","height","steps","seed","referenceIds","strength","cfg","negativePrompt","offload"}: raise ValueError("Invalid input")
     if not isinstance(d.get("prompt"),str) or not 1<=len(d["prompt"].strip())<=4000: raise ValueError("Invalid prompt")
     for key in ("width","height"):
-        if number(d[key],256,1024,True)%16: raise ValueError("Invalid dimensions")
-    number(d["steps"],1,100,True)
+        if number(d[key],256,2048,True)%16: raise ValueError("Invalid dimensions")
+    number(d["steps"],1,200,True)
     if d["seed"] is not None: number(d["seed"],0,2147483647,True)
     ids=d.get("referenceIds",[]);maximum,required=IMAGE_MODELS[model]
     if not isinstance(ids,list) or len(ids)>maximum or (required and not ids): raise ValueError("Invalid references")
     if type(d.get("offload",False)) is not bool: raise ValueError("Invalid offload")
-    strength=number(d.get("strength",.75),0,1)
-    cfg=number(d.get("cfg",1 if model.startswith("flux") else 3),1,15)
+    strength=number(d.get("strength",.4),0,1)
+    cfg=number(d.get("cfg",1 if model.startswith("flux") else 4),0,30)
     negative=d.get("negativePrompt","")
     if not isinstance(negative,str) or len(negative)>4000: raise ValueError("Invalid negative prompt")
     with tempfile.TemporaryDirectory(prefix="fermy-image-") as tmp:

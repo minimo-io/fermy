@@ -15,7 +15,7 @@ export class RetryInput {
   @ApiPropertyOptional() @IsOptional() @IsBoolean() lite?:boolean;
 }
 export class QueueOrder {
-  @ApiProperty({type:[String],minItems:1,maxItems:3}) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(3) @ArrayUnique() @IsUUID('4',{each:true}) ids!:string[];
+  @ApiProperty({type:[String],minItems:1,maxItems:21}) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(21) @ArrayUnique() @IsUUID('4',{each:true}) ids!:string[];
 }
 
 export class PreferencesInput {
@@ -29,5 +29,6 @@ export class UnlockInput {
  @ApiProperty() @IsString() @Length(1,256) password!:string;
 }
 export class BulkDeleteInput {
+ @ApiPropertyOptional() @IsOptional() @IsBoolean() includeFavorites?:boolean;
  @ApiProperty({type:[String]}) @IsArray() @ArrayMinSize(1) @ArrayMaxSize(200) @ArrayUnique() @IsUUID('4',{each:true}) ids!:string[];
 }

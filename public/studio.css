@@ -20,3 +20,38 @@
 #fermy-studio .run-preview[hidden]{display:none}
 #fermy-studio .reference-row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:8px 0}
 #fermy-studio .reference-row img{width:56px;height:56px;object-fit:cover}
+/* Native Studio interaction patterns, adapted to Fermy typography and palette. */
+#fermy-studio dialog{overflow:auto;overscroll-behavior:contain;transition:opacity .18s ease,transform .18s ease}
+#fermy-studio dialog:modal{animation:studio-enter .18s ease-out}
+#fermy-studio dialog::backdrop{animation:studio-backdrop .18s ease-out}
+@keyframes studio-enter{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}
+@keyframes studio-backdrop{from{opacity:0}to{opacity:1}}
+#fermy-studio #media-picker{width:min(860px,calc(100vw - 30px))}
+#fermy-studio #generation-modal{width:min(650px,calc(100vw - 30px))}
+#fermy-studio #lb-info{width:100%;max-width:720px;margin:auto}
+#fermy-studio .lightbox-grid{display:block}
+#fermy-studio .workspace-stats{color:var(--s-muted);font-size:12px}
+#fermy-studio .media-picker-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(132px,1fr));gap:10px;max-height:50vh;overflow:auto;padding:6px 1px}
+#fermy-studio .media-tile{border:1px solid var(--s-line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;gap:5px;padding:6px}
+#fermy-studio .media-tile.selected{outline:2px solid var(--s-accent)}
+#fermy-studio .media-tile img,#fermy-studio .media-tile video{width:100%;aspect-ratio:1;object-fit:cover;border-radius:6px}
+#fermy-studio .media-tile button{white-space:normal;overflow-wrap:anywhere;text-align:left;font-size:12px}
+#fermy-studio .media-tile audio{width:100%}
+#fermy-studio #run-log{resize:vertical;overflow:auto;min-height:120px;max-height:360px;padding:12px;background:var(--s-panel);border:1px solid var(--s-line)}
+#fermy-studio #generation-advanced{margin:10px 0;border:1px solid var(--s-line);border-radius:8px;padding:10px}
+#fermy-studio #generation-advanced summary{cursor:pointer}
+#fermy-studio .model-details{font-size:13px;color:var(--s-muted)}
+#fermy-studio .model-card{border:1px solid var(--s-line);padding:12px;border-radius:8px;margin:8px 0}
+#fermy-studio #webp-progress{width:100%}
+#fermy-studio .variant-stack{position:relative;display:flex;flex-direction:column;gap:4px;border:1px solid var(--s-line);border-radius:10px;padding:4px}
+#fermy-studio .variant-stack .variant-strip{display:flex;gap:4px;overflow:auto}
+#fermy-studio .variant-strip button{padding:2px;width:46px;flex-shrink:0}
+#fermy-studio .variant-strip img{width:40px;height:40px;object-fit:cover}
+#fermy-studio #source-preview-content img,#fermy-studio #source-preview-content video{max-width:100%;max-height:65vh}
+#fermy-studio #source-preview-content audio{width:100%}
+@media(max-width:720px){#fermy-studio dialog.studio-drawer,#fermy-studio #generation-modal{position:fixed;inset:auto 0 0;margin:0;width:100%;max-width:100%;max-height:90dvh;border-radius:18px 18px 0 0;box-sizing:border-box}#fermy-studio .studio-heading{flex-wrap:wrap}#fermy-studio .workspace-heading{flex-wrap:wrap}#fermy-studio .media-picker-grid{grid-template-columns:repeat(2,minmax(0,1fr))}#fermy-studio #lightbox{max-width:100%;width:100%;box-sizing:border-box}}
+@media(prefers-reduced-motion:reduce){#fermy-studio dialog,#fermy-studio dialog::backdrop{animation:none!important;transition:none!important}}
+#fermy-studio dialog.closing{animation:studio-dialog-out .14s ease-in both}
+@keyframes studio-dialog-out{to{opacity:0;transform:translateY(8px) scale(.985)}}
+#fermy-studio #lb-derived img,#fermy-studio #run-snapshot-content img{width:76px;max-height:76px;object-fit:cover}
+#fermy-studio .media-tile button[aria-pressed=true]{outline:2px solid currentColor}

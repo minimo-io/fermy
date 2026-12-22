@@ -4,7 +4,7 @@ import { FastifyReply } from 'fastify';
 import { plainToInstance, ClassConstructor } from 'class-transformer';
 import { validateSync } from 'class-validator';
 import { ApiKeyGuard, LabRequest } from '../auth/auth.module';
-import { GenerationService, models } from './generation.service';
+import { GenerationService, modelCatalog } from './generation.service';
 import { StudioService } from './studio.service';
 import { MediaService } from './media.service';
 import { PreferencesService } from './preferences.service';
@@ -24,7 +24,7 @@ const tools = [
   spec('studio_gallery','List your generated media'),
   spec('studio_job','Get status and output URL',{id:uuid},['id']),
   spec('studio_cancel_job','Cancel your queued or running generation',{id:uuid},['id']),
-  spec('studio_generate_image','Queue image generation or editing',{model:str,prompt:str,width:num,height:num,steps:num,seed:num,referenceIds:{type:'array',items:uuid},strength:num,cfg:num,negativePrompt:str,offload:bool},['model','prompt']),
+  spec('studio_generate_image','Queue image generation or editing',{model:str,prompt:str,width:num,height:num,steps:num,seed:num,referenceIds:{type:'array',items:uuid},strength:num,cfg:num,negativePrompt:str,offload:bool,collection:str},['model','prompt']),
   spec('studio_submit_job','Queue audio, video or image generation',{model:str,modality:{enum:['image','audio','video']},input:{type:'object'}},['model','modality','input']),
 ];
 type Obj=Record<string,unknown>;
@@ -56,7 +56,7 @@ export class StudioMcpController {
   private async call(req:LabRequest,name:unknown,args:Obj,key?:string){
     const owner=req.principal!.id;
     switch(name){
-      case 'studio_models':return models();
+      case 'studio_models':return modelCatalog();
       case 'studio_assets':return this.media.list(owner,await this.preferences.unlocked(req));
       case 'studio_statistics':return this.studio.statistics(owner);
       case 'studio_jobs':return this.generation.history(owner,await this.preferences.unlocked(req));

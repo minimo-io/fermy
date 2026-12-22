@@ -24,8 +24,12 @@ export class StudioService {
     const rows=(await this.db.query('SELECT id,source_job_id,deleted_at FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[])',[owner,ids])).rows;
     return ids.map((asset:string,index:number)=>{const row=rows.find(r=>r.id===asset),available=!!row&&!row.deleted_at;return {asset,index,available,sourceJobId:row?.source_job_id??null,url:available?'/v1/generation/jobs/'+id+'/references/'+index:null};});
   }
+  async related(owner:string,id:string,unlocked=false){
+    const exists=await this.db.query("SELECT 1 FROM generation_jobs WHERE id=$1 AND account_id=$2 AND deleted_at IS NULL",[id,owner]);if(!exists.rowCount)throw new NotFoundException('Image not found');
+    return (await this.db.query("SELECT DISTINCT j.id,j.model,j.created_at,j.sensitive FROM generation_jobs j JOIN studio_assets a ON a.account_id=j.account_id AND a.source_job_id=$2 AND j.input->'referenceIds' ? a.id::text WHERE j.account_id=$1 AND j.status='succeeded' AND j.modality='image' AND j.deleted_at IS NULL AND ($3 OR NOT j.sensitive) ORDER BY j.created_at DESC LIMIT 100",[owner,id,unlocked])).rows;
+  }
   async gallery(owner:string,unlocked=false){
-    return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner,unlocked])).rows;
+    return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,compute_ms,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 1000",[owner,unlocked])).rows;
   }
   async updateGallery(owner:string,id:string,body:GalleryUpdate){
     const row=(await this.db.query("UPDATE generation_jobs SET favorite=COALESCE($3,favorite),tags=COALESCE($4,tags),collection=COALESCE($5,collection),featured=COALESCE($6,featured),sensitive=COALESCE($7,sensitive) WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL RETURNING id,favorite,tags,collection,featured,sensitive",[owner,id,body.favorite??null,body.tags==null?null:[...new Set(body.tags.map(t=>t.trim()).filter(Boolean))],body.collection?.trim()??null,body.featured??null,body.sensitive??null])).rows[0];
@@ -36,7 +40,7 @@ export class StudioService {
     if(!row){const found=(await this.db.query("SELECT favorite FROM generation_jobs WHERE account_id=$1 AND id=$2 AND status='succeeded' AND deleted_at IS NULL",[owner,id])).rows[0];if(found?.favorite)throw new ConflictException('Unfavorite before deleting');throw new NotFoundException('Image not found');}
     return row;
   }
-  async bulkDelete(owner:string,ids:string[]){const r=await this.db.query("UPDATE generation_jobs SET result=NULL,deleted_at=now() WHERE account_id=$1 AND id=ANY($2::uuid[]) AND status='succeeded' AND deleted_at IS NULL AND NOT favorite RETURNING id",[owner,ids]);return {deleted:r.rows.map(x=>x.id),skipped:ids.length-r.rows.length};}
+  async bulkDelete(owner:string,ids:string[],includeFavorites=false){const r=await this.db.query("UPDATE generation_jobs SET result=NULL,deleted_at=now() WHERE account_id=$1 AND id=ANY($2::uuid[]) AND status='succeeded' AND deleted_at IS NULL AND ($3 OR NOT favorite) RETURNING id",[owner,ids,includeFavorites]);return {deleted:r.rows.map(x=>x.id),skipped:ids.length-r.rows.length};}
   async cancel(owner:string,id:string){
     const row=(await this.db.query("UPDATE generation_jobs SET status='cancelled',finished_at=now() WHERE account_id=$1 AND id=$2 AND status='queued' RETURNING id,status",[owner,id])).rows[0];
     if(row)return row;const active=(await this.db.query("UPDATE generation_jobs SET cancel_requested_at=COALESCE(cancel_requested_at,now()) WHERE account_id=$1 AND id=$2 AND status='running' RETURNING id,status,cancel_requested_at",[owner,id])).rows[0];if(active)return active;await this.generation.status(owner,id);throw new ConflictException('Job is no longer active');
@@ -58,7 +62,7 @@ export class StudioService {
     if(!row)throw new NotFoundException('Job not found');
     if(!['failed','cancelled'].includes(row.status))throw new ConflictException('Only failed or cancelled jobs can be retried');
     if(row.modality!=='image'){if(body.lite)throw new BadRequestException('Lite retry is only supported for images');return row.model==='macos-speech'?this.generation.submitSpeech(owner,requestId,row.model,row.input,key):this.generation.submitMedia(owner,requestId,row.modality,row.model,row.input,key);}
-    const input={...row.input,collection:row.collection};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);}
+    const input={...row.input,collection:row.collection};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);if(models().find(m=>m.id===row.model)?.capabilities.includes('offload'))input.offload=true;}
     return this.generation.submit(owner,requestId,row.model,input,key);
   }
   async dismiss(owner:string,id:string){
