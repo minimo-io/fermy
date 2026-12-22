@@ -67,7 +67,7 @@ export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof
   try{
     const ids=[...new Set([...(Array.isArray(job.input.referenceIds)?job.input.referenceIds:[]),job.input.sourceId,job.input.soundtrackId].filter((x):x is string=>typeof x==='string'))];
     const attachments:Attachment[]=[];let total=0;
-    for(const id of ids){const row=(await pool.query('SELECT mime,content FROM studio_assets WHERE id=$1 AND account_id=$2',[id,job.account_id])).rows[0];if(!row)throw new Error('Missing reference asset');total+=row.content.length;if(total>40*1024*1024)throw new Error('References exceed 40 MiB');attachments.push({id,mime:row.mime,base64:row.content.toString('base64')});}
+    for(const id of ids){const row=(await pool.query('SELECT mime,content FROM studio_assets WHERE id=$1 AND account_id=$2 AND deleted_at IS NULL',[id,job.account_id])).rows[0];if(!row)throw new Error('Missing reference asset');total+=row.content.length;if(total>40*1024*1024)throw new Error('References exceed 40 MiB');attachments.push({id,mime:row.mime,base64:row.content.toString('base64')});}
     result=await runInference(job,config,attachments);
   }catch(e){if(e instanceof WorkerBusy){await pool.query("UPDATE generation_jobs SET status=CASE WHEN cancel_requested_at IS NULL THEN 'queued' ELSE 'cancelled' END,started_at=NULL,finished_at=CASE WHEN cancel_requested_at IS NULL THEN NULL ELSE now() END WHERE id=$1 AND status='running'",[job.id]);return false;}console.error('Inference failed',job.id);}finally{clearInterval(poll);}
   const elapsed=Math.round(performance.now()-start);

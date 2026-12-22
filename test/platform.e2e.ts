@@ -15,7 +15,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
   process.env.INFERENCE_WORKER_TOKEN='test-only-token-not-production-123456';
   const app=await createApp();const f=app.getHttpAdapter().getInstance();await f.ready();
   const db=app.get(Db);
-  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload});
+  const send=(method:'GET'|'POST'|'PATCH'|'DELETE',url:string,headers:Record<string,string>={},payload?:object)=>f.inject({method,url,headers,payload,remoteAddress:url==='/v1/generation/draft'||url.includes('/references')?'192.0.2.20':'127.0.0.1'});
   const origin={origin:process.env.PUBLIC_ORIGIN!};
   const signup=async()=>{
     const email='test-'+randomUUID()+'@example.test';
@@ -141,6 +141,12 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     const imageEdit=await send('POST','/v1/generation/image/mflux-flux2-edit',own,{prompt:'edit',referenceIds:[ref.json().id]});assert.equal(imageEdit.statusCode,202,imageEdit.body);
     assert.equal((await send('POST','/v1/generation/jobs/'+imageEdit.json().id+'/cancel',own,{})).statusCode,200);
     assert.equal((await send('DELETE',assets+'/'+asset,own)).statusCode,200);
+    const tombstone=(await db.query('SELECT deleted_at,octet_length(content) AS bytes FROM studio_assets WHERE id=$1',[asset])).rows[0];
+    assert.ok(tombstone.deleted_at);assert.equal(tombstone.bytes,0);
+    const refsPath='/v1/generation/jobs/'+edited.json().id+'/references';
+    assert.equal((await send('GET',refsPath,own)).json()[0].available,false);
+    assert.equal((await send('GET',refsPath+'/0',own)).statusCode,404);
+
     const prefs='/v1/generation/settings';
     assert.equal((await send('PATCH',prefs,own,{telegramNotifications:true})).statusCode,400);
     const ownerId=(await db.query('SELECT id FROM accounts WHERE email=$1',[a.email])).rows[0].id;

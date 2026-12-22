@@ -52,7 +52,7 @@ try{
  await db.query("UPDATE generation_jobs SET status='running',started_at=now(),progress=$2 WHERE id=$1",[job,JSON.stringify({stage:'denoising',step:2,total:4})]);
  await evaluate('refreshJobs()');if(!await evaluate("document.querySelector('#run-progress').value===2&&document.querySelector('#run-progress').max===4"))throw Error('Live progress mismatch');
  await cap('17-studio-progress');
- await db.query("UPDATE generation_jobs SET status='succeeded',finished_at=now(),result=$2 WHERE id=$1",[job,JSON.stringify({png_base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X0V8AAAAASUVORK5CYII='})]);
+ await db.query("UPDATE generation_jobs SET status='succeeded',finished_at=now(),result=$2 WHERE id=$1",[job,JSON.stringify({png_base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aNVsAAAAASUVORK5CYII='})]);
  await evaluate('refreshJobs()');if(!await evaluate("!document.querySelector('#run-preview').hidden&&document.querySelector('#run-progress').value===100"))throw Error('Completed image preview missing');
  await cap('18-studio-completed');
 

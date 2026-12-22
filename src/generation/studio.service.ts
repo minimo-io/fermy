@@ -9,16 +9,21 @@ export class StudioService {
   async draft(owner:string){
     const row=(await this.db.query('SELECT draft FROM studio_image_drafts WHERE account_id=$1',[owner])).rows[0];
     if(!row)return null;
-    if(row.draft.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive',[owner,row.draft.referenceIds]);if(safe.rowCount!==row.draft.referenceIds.length)return null;}
+    if(row.draft.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive AND deleted_at IS NULL',[owner,row.draft.referenceIds]);if(safe.rowCount!==row.draft.referenceIds.length)return null;}
     return row.draft;
   }
   async saveDraft(owner:string,body:ImageDraft){
     if(!models().some(m=>m.id===body.model&&m.modality==='image'))throw new BadRequestException('Unknown image model');
-    if(body.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive',[owner,body.referenceIds]);if(safe.rowCount!==body.referenceIds.length)throw new BadRequestException('Draft references unavailable');}
+    if(body.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive AND deleted_at IS NULL',[owner,body.referenceIds]);if(safe.rowCount!==body.referenceIds.length)throw new BadRequestException('Draft references unavailable');}
     await this.db.query('INSERT INTO studio_image_drafts(account_id,draft) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET draft=excluded.draft',[owner,JSON.stringify(body)]);return {saved:true};
   }
   async deleteDraft(owner:string){await this.db.query('DELETE FROM studio_image_drafts WHERE account_id=$1',[owner]);return {deleted:true};}
   async references(owner:string,id:string){const row=(await this.db.query("SELECT input FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];if(!row)throw new NotFoundException('Job not found');return [...(row.input.referenceIds??[]),row.input.sourceId,row.input.soundtrackId].filter(Boolean);}
+  async referenceDetails(owner:string,id:string){
+    const ids=await this.references(owner,id);
+    const rows=(await this.db.query('SELECT id,source_job_id,deleted_at FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[])',[owner,ids])).rows;
+    return ids.map((asset:string,index:number)=>{const row=rows.find(r=>r.id===asset),available=!!row&&!row.deleted_at;return {asset,index,available,sourceJobId:row?.source_job_id??null,url:available?'/v1/generation/jobs/'+id+'/references/'+index:null};});
+  }
   async gallery(owner:string,unlocked=false){
     return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner,unlocked])).rows;
   }

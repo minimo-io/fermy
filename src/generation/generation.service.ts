@@ -60,7 +60,7 @@ export class GenerationService {
       if(Array.isArray(input.referenceIds))for(const id of input.referenceIds)references.push([id,'image']);
       if(input.sourceId)references.push([input.sourceId,input.operation==='i2v'?'image':modality]);
       if(input.soundtrackId)references.push([input.soundtrackId,'audio']);
-      let sensitive=false;let referenceBytes=0;for(const [id,kind] of references){const r=await conn.query('SELECT octet_length(content) AS bytes,sensitive FROM studio_assets WHERE account_id=$1 AND id=$2 AND mime LIKE $3',[owner,id,kind+'/%']);if(!r.rowCount)throw new NotFoundException('Reference asset not found or wrong media type');referenceBytes+=Number(r.rows[0].bytes);sensitive||=r.rows[0].sensitive;}if(referenceBytes>40*1024*1024)throw new BadRequestException('References exceed 40 MiB');
+      let sensitive=false;let referenceBytes=0;for(const [id,kind] of references){const r=await conn.query('SELECT octet_length(content) AS bytes,sensitive FROM studio_assets WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL AND mime LIKE $3',[owner,id,kind+'/%']);if(!r.rowCount)throw new NotFoundException('Reference asset not found or wrong media type');referenceBytes+=Number(r.rows[0].bytes);sensitive||=r.rows[0].sensitive;}if(referenceBytes>40*1024*1024)throw new BadRequestException('References exceed 40 MiB');
       // Bound global queue admission and per-account limits in one transaction.
       await conn.query('SELECT pg_advisory_xact_lock(6912031)');
       let job=key ? (await conn.query('SELECT id,status,modality,model,input_hash FROM generation_jobs WHERE account_id=$1 AND idempotency_key=$2',[owner,key])).rows[0] : undefined;
