@@ -47,6 +47,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     const first=await send('POST','/v1/generation/image/flux-2',{...auth,'idempotency-key':'one'},body);
     assert.equal(first.statusCode,202,first.body);
     const id=first.json().id;
+    assert.ok(Number.isInteger((await db.query('SELECT input FROM generation_jobs WHERE id=$1',[id])).rows[0].input.seed));
     assert.equal((await send('POST','/v1/generation/image/flux-2',{...auth,'idempotency-key':'one'},body)).json().id,id);
     assert.equal((await send('GET','/v1/generation/jobs/'+id,{cookie:b.cookie})).statusCode,404);
     assert.equal((await send('GET','/v1/generation/jobs/'+id,{cookie:a.cookie})).statusCode,200);

@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, NotFoundException, ServiceUnavailableException, HttpException } from '@nestjs/common';
+import { randomInt } from 'node:crypto';
 import { Db } from '../db/db.module';
 import { workerConfig } from '../config';
 import { digest } from '../auth/crypto';
@@ -6,11 +7,11 @@ import { MediaInput } from './media.dto';
 import { mediaModels, mediaEnabled, additionalImages } from './media-catalog';
 import { ImageInput, SpeechInput } from './generation.dto';
 
-export const models = ():Array<{id:string;modality:string;available:boolean;capabilities:string[];defaults:{width?:number;height?:number;steps?:number;speedPercent?:number};checkpoint?:string|null}> => [
+export const models = ():Array<{id:string;modality:string;available:boolean;capabilities:string[];defaults:{width?:number;height?:number;steps?:number;speedPercent?:number;strength?:number;cfg?:number;offload?:boolean};checkpoint?:string|null}> => [
   {id:'flux-2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_FLUX2_CUDA!=='false',capabilities:['text-to-image'],defaults:{width:768,height:768,steps:4}},
-  {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image','image-to-image'],defaults:{width:1024,height:1024,steps:4}},
+  {id:'mflux-flux2',modality:'image',available:!!workerConfig()&&process.env.ENABLE_MFLUX_FLUX2==='true',capabilities:['text-to-image','image-to-image'],defaults:{width:1024,height:1024,steps:4,strength:.4}},
   {id:'mflux-flux2-edit',modality:'image',available:!!workerConfig()&&mediaEnabled('mflux-flux2-edit'),capabilities:['image-edit'],defaults:{width:768,height:768,steps:4}},
-  ...additionalImages.map(m=>({id:m.id,modality:'image',available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.capabilities,defaults:{width:m.width,height:m.height,steps:m.steps}})),
+  ...additionalImages.map(m=>({id:m.id,modality:'image',available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.capabilities,defaults:{width:m.width,height:m.height,steps:m.steps,...(m.id==='flux1'?{strength:.8}:{}),...(m.capabilities.includes('cfg')?{cfg:m.id.startsWith('moss')?3:4}:{}),...(m.capabilities.includes('offload')?{offload:m.id.endsWith('-edit')||m.id.startsWith('moss')||m.id==='qwen-image'}:{})}})),
   ...mediaModels.map(m=>({id:m.id,modality:m.modality,available:!!workerConfig()&&mediaEnabled(m.id),capabilities:m.operations,checkpoint:m.checkpoint,defaults:{}})),
   {id:'macos-speech',modality:'audio',available:!!workerConfig()&&process.env.ENABLE_MACOS_SPEECH==='true',capabilities:['text-to-speech'],defaults:{speedPercent:100}},
 ];
@@ -44,7 +45,7 @@ export class GenerationService {
     if(!entry.available)throw new ServiceUnavailableException('Inference worker not configured');
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
     const refs=body.referenceIds??[],extra=additionalImages.find(m=>m.id===model);const max=extra?.maxRefs??(model==='mflux-flux2-edit'?4:model==='mflux-flux2'?1:0);if(refs.length>max||(extra?.required||model==='mflux-flux2-edit')&&!refs.length)throw new BadRequestException('Invalid reference count for model');if((body.cfg!=null&&!entry.capabilities.includes('cfg'))||(body.negativePrompt!=null&&!entry.capabilities.includes('negative-prompt'))||(body.offload!=null&&!entry.capabilities.includes('offload')))throw new BadRequestException('Unsupported model option');
-    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.4}:{}),...(body.cfg!=null?{cfg:body.cfg}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(body.offload!=null?{offload:body.offload}:{})};
+    const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??entry.defaults.strength??.4}:{}),...(entry.capabilities.includes('cfg')?{cfg:body.cfg??entry.defaults.cfg??4}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(entry.capabilities.includes('offload')?{offload:body.offload??entry.defaults.offload??false}:{})};
     return this.admit(owner,requestId,'image',model,input,key,body.collection?.trim()??'');
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){
@@ -94,6 +95,7 @@ export class GenerationService {
       await assertModelReady(model);
       const stats=(await conn.query("SELECT count(*) FILTER(WHERE status IN ('queued','running'))::int AS pending, count(*) FILTER(WHERE account_id=$1 AND status IN ('queued','running'))::int AS owned_pending, count(*) FILTER(WHERE account_id=$1 AND created_at>now()-interval '1 day')::int AS daily FROM generation_jobs",[owner])).rows[0];
       if(stats.pending>=100 || stats.owned_pending>=21 || stats.daily>=100) throw new HttpException('Free-tier generation limit reached',429);
+      if(modality==='image'&&input.seed==null)input={...input,seed:randomInt(0,2147483648)};
       job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash,sensitive,collection) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash,sensitive,collection])).rows[0];
       await conn.query('COMMIT');
       return job;
