@@ -24,7 +24,7 @@ export class GenerationService {
     if(!body.prompt.trim()) throw new BadRequestException('Prompt cannot be blank');
     const refs=body.referenceIds??[],extra=additionalImages.find(m=>m.id===model);const max=extra?.maxRefs??(model==='mflux-flux2-edit'?4:model==='mflux-flux2'?1:0);if(refs.length>max||(extra?.required||model==='mflux-flux2-edit')&&!refs.length)throw new BadRequestException('Invalid reference count for model');if(!extra&&(body.steps??4)>30)throw new BadRequestException('Maximum 30 steps for this model');if((body.cfg!=null&&!entry.capabilities.includes('cfg'))||(body.negativePrompt!=null&&!entry.capabilities.includes('negative-prompt'))||(body.offload!=null&&!entry.capabilities.includes('offload')))throw new BadRequestException('Unsupported model option');
     const input={prompt:body.prompt.trim(),width:body.width??entry.defaults.width??768,height:body.height??entry.defaults.height??768,steps:body.steps??entry.defaults.steps??4,seed:body.seed??null,...(refs.length?{referenceIds:refs,strength:body.strength??.75}:{}),...(body.cfg!=null?{cfg:body.cfg}:{}),...(body.negativePrompt!=null?{negativePrompt:body.negativePrompt}:{}),...(body.offload!=null?{offload:body.offload}:{})};
-    return this.admit(owner,requestId,'image',model,input,key);
+    return this.admit(owner,requestId,'image',model,input,key,body.collection?.trim()??'');
   }
   async submitSpeech(owner:string,requestId:string|undefined,model:string,body:SpeechInput,key?:string){
     if(model!=='macos-speech')throw new NotFoundException('Unknown audio model');
@@ -49,9 +49,9 @@ export class GenerationService {
     const input={operation:body.operation,text,referenceText:ref,voice,language,speed:body.speed??1,start:body.start??0,duration,volume:body.volume??1,normalize:body.normalize??false,mute:body.mute??false,seed:body.seed??0,steps:body.steps??20,width:body.width??256,height:body.height??256,frames,fps:body.fps??24,...(body.sourceId?{sourceId:body.sourceId}:{}),...(body.soundtrackId?{soundtrackId:body.soundtrackId}:{})};
     return this.admit(owner,requestId,modality,model,input,key);
   }
-  private async admit(owner:string,requestId:string|undefined,modality:string,model:string,input:Record<string,unknown>,key?:string){
+  private async admit(owner:string,requestId:string|undefined,modality:string,model:string,input:Record<string,unknown>,key?:string,collection=''){
     if(key && !/^[A-Za-z0-9_-]{1,128}$/.test(key)) throw new BadRequestException('Invalid Idempotency-Key');
-    const hash=digest(JSON.stringify(input));
+    const hash=digest(JSON.stringify(collection?{...input,collection}:input));
     const conn=await this.db.connect();
     try {
       await conn.query('BEGIN');
@@ -72,7 +72,7 @@ export class GenerationService {
       }
       const stats=(await conn.query("SELECT count(*) FILTER(WHERE status IN ('queued','running'))::int AS pending, count(*) FILTER(WHERE account_id=$1 AND status IN ('queued','running'))::int AS owned_pending, count(*) FILTER(WHERE account_id=$1 AND created_at>now()-interval '1 day')::int AS daily FROM generation_jobs",[owner])).rows[0];
       if(stats.pending>=100 || stats.owned_pending>=3 || stats.daily>=20) throw new HttpException('Free-tier generation limit reached',429);
-      job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash,sensitive) VALUES($1,$2,$3,$4,$5,$6,$7,$8) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash,sensitive])).rows[0];
+      job=(await conn.query("INSERT INTO generation_jobs(account_id,request_id,modality,model,input,idempotency_key,input_hash,sensitive,collection) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,status,modality,model",[owner,requestId??null,modality,model,JSON.stringify(input),key??null,hash,sensitive,collection])).rows[0];
       await conn.query('COMMIT');
       return job;
     } catch(e) { await conn.query('ROLLBACK'); throw e; } finally { conn.release(); }
@@ -92,6 +92,6 @@ export class GenerationService {
     return {type:row.result.wav_base64?'audio/wav':row.result.mp4_base64?'video/mp4':'image/png',bytes:Buffer.from(encoded,'base64')};
   }
   async history(owner:string,unlocked=false) {
-    return (await this.db.query("SELECT id,status,modality,model,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,sensitive,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner,unlocked])).rows;
+    return (await this.db.query("SELECT id,status,modality,model,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,collection,sensitive,error,progress,cancel_requested_at,created_at,queue_at,started_at,finished_at,(result IS NOT NULL) AS has_output FROM generation_jobs WHERE account_id=$1 AND dismissed_at IS NULL AND deleted_at IS NULL ORDER BY CASE WHEN status='running' THEN 0 WHEN status='queued' THEN 1 ELSE 2 END, CASE WHEN status='queued' THEN queue_at END ASC, created_at DESC LIMIT 50",[owner,unlocked])).rows;
   }
 }

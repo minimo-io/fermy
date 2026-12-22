@@ -4,9 +4,22 @@ import io
 import os
 import unittest
 import wave
-from media_adapter import run_media
+import tempfile
+import sys
+import json
+from pathlib import Path
+from unittest.mock import patch
+from media_adapter import run_media, run_image_command
 
 class MediaTests(unittest.TestCase):
+    def test_real_command_step_reporting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            progress=Path(tmp)/"progress.json"
+            with patch.dict(os.environ,{"FERMY_PROGRESS_PATH":str(progress)}):
+                run_image_command([sys.executable,"-c","print('1/4\\r2/4\\r4/4')"],4)
+                self.assertEqual(json.loads(progress.read_text()),{"stage":"denoising","step":4,"total":4})
+                with self.assertRaises(RuntimeError):
+                    run_image_command([sys.executable,"-c","raise SystemExit(1)"],4)
     def test_trim_audio(self):
         os.environ["ENABLE_STUDIO_MEDIA"]="ffmpeg-audio"
         out=io.BytesIO()

@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from model_management import ModelManagement, configured_models, approval
-from media_adapter import MODELS, IMAGE_MODELS, run_image, run_media, mflux_references
+from media_adapter import MODELS, IMAGE_MODELS, run_image, run_media, mflux_references, run_image_command, write_progress
 
 TOKEN = os.environ["INFERENCE_WORKER_TOKEN"]
 if len(TOKEN) < 32:
@@ -92,11 +92,11 @@ def infer_mflux(data):
     with tempfile.TemporaryDirectory(prefix="fermy-mflux-") as tmp:
         output = Path(tmp) / "output.png"
         seed = data["seed"] if data["seed"] is not None else secrets.randbelow(2**31)
-        subprocess.run([command, "--model", checkpoint, "--base-model", "flux2-klein-4b",
+        run_image_command([command, "--model", checkpoint, "--base-model", "flux2-klein-4b",
                         "--prompt=" + data["prompt"], "--output", str(output),
                         "--width", str(data["width"]), "--height", str(data["height"]),
                         "--steps", str(data["steps"]), "--seed", str(seed)],
-                       check=True, timeout=540, capture_output=True)
+                       data["steps"])
         if output.stat().st_size > 6 * 1024 * 1024:
             raise RuntimeError("Image too large")
         with Image.open(output) as image:
@@ -124,10 +124,13 @@ def infer(data):
             MODEL_PATH, torch_dtype=torch.bfloat16, local_files_only=True
         ).to("cuda")
     seed = data["seed"] if data["seed"] is not None else secrets.randbelow(2**31)
+    def on_step(_pipeline, step, _timestep, kwargs):
+        write_progress("denoising",step+1,data["steps"])
+        return kwargs
     with torch.inference_mode():
         output = PIPELINE(
             prompt=data["prompt"], width=data["width"], height=data["height"],
-            num_inference_steps=data["steps"], generator=torch.Generator(device="cuda").manual_seed(seed),
+            num_inference_steps=data["steps"], callback_on_step_end=on_step, generator=torch.Generator(device="cuda").manual_seed(seed),
         ).images[0]
     buffer = io.BytesIO()
     output.save(buffer, format="PNG")

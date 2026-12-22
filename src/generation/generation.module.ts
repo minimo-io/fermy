@@ -2,7 +2,7 @@ import { Body, Controller, Delete, Get, Headers, HttpCode, Module, Param, ParseI
 import { ApiBearerAuth, ApiHeader, ApiQuery, ApiBody, ApiExtraModels, getSchemaPath, ApiAcceptedResponse, ApiOperation, ApiTags, ApiUnauthorizedResponse } from '@nestjs/swagger';
 import type { FastifyReply } from 'fastify';
 import { ApiKeyGuard, AuthModule, LabRequest } from '../auth/auth.module';
-import { ImageInput, JobReceipt, SpeechInput } from './generation.dto';
+import { ImageInput, ImageDraft, JobReceipt, SpeechInput } from './generation.dto';
 import { GenerationService, models } from './generation.service';
 import { MediaService } from './media.service';
 import { AssetInput, AssetFavoriteInput, MediaInput } from './media.dto';
@@ -39,6 +39,9 @@ class GenerationController {
   @Delete('assets/:id') deleteAsset(@Req() req:LabRequest,@Param('id',new ParseUUIDPipe()) id:string){return this.media.remove(req.principal!.id,id);}
   @Get('models/:model') modelHelp(@Param('model') model:string){const result=models().find(m=>m.id===model);if(!result)throw new BadRequestException('Unknown model');return result;}
   @Get('models/:model/estimate') estimate(@Req() req:LabRequest,@Param('model') model:string){return this.generation.estimate(req.principal!.id,model);}
+  @Get('draft') async draft(@Req() req:LabRequest){return {draft:await this.studio.draft(req.principal!.id)};}
+  @Patch('draft') async saveDraft(@Req() req:LabRequest,@Body() body:ImageDraft){if(await this.preferences.unlocked(req))throw new ForbiddenException('Draft saving is disabled while sensitive media is unlocked');return this.studio.saveDraft(req.principal!.id,body);}
+  @Delete('draft') deleteDraft(@Req() req:LabRequest){return this.studio.deleteDraft(req.principal!.id);}
   @Get('settings') async settings(@Req() req:LabRequest){return {...await this.preferences.read(req.principal!.id),unlocked:await this.preferences.unlocked(req),admin:req.principal!.role==='admin'&&req.authKind==='session'};}
   @Get('admin/runtime') async runtime(@Req() req:LabRequest){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');const config=workerConfig();if(!config)return {configured:false};try{const response=await fetch(config.url+'/management/status',{headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});if(!response.ok)throw new Error();return {configured:true,runtime:await response.json()};}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}}
   @Post('admin/models/:model/:action') @HttpCode(202) async manageModel(@Req() req:LabRequest,@Param('model') model:string,@Param('action') action:string){if(req.principal!.role!=='admin'||req.authKind!=='session')throw new ForbiddenException('Administrator session required');if(!models().some(m=>m.id===model)||!['install','delete'].includes(action))throw new BadRequestException('Unknown model or action');const config=workerConfig();if(!config)throw new ServiceUnavailableException('Private inference runtime unavailable');let response:Response;try{response=await fetch(config.url+'/management/models/'+model+'/'+action,{method:'POST',redirect:'error',headers:{Authorization:'Bearer '+config.token},signal:AbortSignal.timeout(5000)});}catch{throw new ServiceUnavailableException('Private inference runtime unavailable');}if(response.status===409)throw new ConflictException('Runtime busy');if(!response.ok)throw new BadRequestException('Model not approved for management');return {model,action,status:'running'};}

@@ -44,6 +44,18 @@ try{
  await go('/dashboard','main h1');await cap('05-dashboard');
  await go('/studio','#workspace-images');await until(()=>evaluate('document.querySelector("#model").options.length>0'),'Studio model catalog');await cap('06-studio-gallery');
  await click('#new-generation');await cap('07-studio-image');
+ await evaluate("document.querySelector('#prompt').value='CI progress fixture';document.querySelector('#generation-collection').value='CI collection';document.querySelector('#prompt').dispatchEvent(new Event('input'))");
+ await until(()=>evaluate("fetch('/v1/generation/draft').then(r=>r.json()).then(x=>x.draft?.prompt==='CI progress fixture')"),'draft persisted');
+ await click('#generate');await until(()=>evaluate("document.querySelector('#generation-modal').open&&!document.querySelector('#generation-run').hidden"),'generation progress modal');
+ const job=await until(()=>evaluate("fetch('/v1/generation/jobs').then(r=>r.json()).then(x=>x.find(j=>j.input?.prompt==='CI progress fixture')?.id)"),'queued fixture');
+ const db=app.get(Db);
+ await db.query("UPDATE generation_jobs SET status='running',started_at=now(),progress=$2 WHERE id=$1",[job,JSON.stringify({stage:'denoising',step:2,total:4})]);
+ await evaluate('refreshJobs()');if(!await evaluate("document.querySelector('#run-progress').value===2&&document.querySelector('#run-progress').max===4"))throw Error('Live progress mismatch');
+ await cap('17-studio-progress');
+ await db.query("UPDATE generation_jobs SET status='succeeded',finished_at=now(),result=$2 WHERE id=$1",[job,JSON.stringify({png_base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X0V8AAAAASUVORK5CYII='})]);
+ await evaluate('refreshJobs()');if(!await evaluate("!document.querySelector('#run-preview').hidden&&document.querySelector('#run-progress').value===100"))throw Error('Completed image preview missing');
+ await cap('18-studio-completed');
+
  await click('[data-close="generation-modal"]');
  await click('[data-workspace="audio"]');await cap('08-studio-audio');
  await click('[data-workspace="video"]');await cap('09-studio-video');

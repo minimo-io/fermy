@@ -1,6 +1,7 @@
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional, OmitType, PartialType } from '@nestjs/swagger';
 import { IsInt, IsOptional, IsString, Length, Max, Min, IsDivisibleBy, IsUUID, IsArray, ArrayMaxSize, ArrayUnique, IsNumber, IsBoolean, MaxLength } from 'class-validator';
 export class ImageInput {
+  @ApiPropertyOptional({maxLength:80}) @IsOptional() @IsString() @MaxLength(80) collection?:string;
   @ApiProperty({minLength:1,maxLength:4000,example:'An astronomical observatory under a clear sky'})
   @IsString() @Length(1,4000) prompt!:string;
   @ApiPropertyOptional({minimum:256,maximum:1024,default:768})
@@ -28,4 +29,9 @@ export class SpeechInput {
   @ApiProperty({minLength:1,maxLength:1000}) @IsString() @Length(1,1000) text!:string;
   @ApiPropertyOptional({minLength:1,maxLength:60}) @IsOptional() @IsString() @Length(1,60) voice?:string;
   @ApiPropertyOptional({minimum:50,maximum:200,default:100}) @IsOptional() @IsInt() @Min(50) @Max(200) speedPercent?:number;
+}
+
+export class ImageDraft extends PartialType(OmitType(ImageInput,['prompt'] as const)) {
+  @ApiProperty() @IsString() @Length(1,80) model!:string;
+  @ApiPropertyOptional() @IsOptional() @IsString() @MaxLength(4000) prompt?:string;
 }

@@ -33,7 +33,8 @@ jobs:
       - run: npm test
       - run: npm run migrate && npm run migrate
       - run: npm run test:e2e
-      - run: python3 -m py_compile workers/python/server.py
+      - run: python3 -m py_compile workers/python/server.py workers/python/media_adapter.py
+      - run: cd workers/python && python3 -m unittest test_media_adapter.MediaTests.test_real_command_step_reporting
       - name: Browser smoke and UI captures
         run: node scripts/capture-ui.mjs
       - name: Upload UI captures

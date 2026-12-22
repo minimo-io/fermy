@@ -193,9 +193,16 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     assert.equal(savedMflux.width,1024);assert.equal(savedMflux.height,1024);
     assert.equal((await send('POST','/v1/generation/jobs/'+mfluxJob.json().id+'/cancel',own,{})).statusCode,200);
     delete process.env.ENABLE_MFLUX_FLUX2;
-    const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session'});
+    const studioJob=await send('POST','/v1/generation/image/flux-2',{...origin,cookie:a.cookie},{prompt:'Studio session',collection:'Collection fixture'});
     assert.equal(studioJob.statusCode,202,studioJob.body);
     const jobPath='/v1/generation/jobs/'+studioJob.json().id;
+    assert.equal((await db.query('SELECT collection FROM generation_jobs WHERE id=$1',[studioJob.json().id])).rows[0].collection,'Collection fixture');
+    const draftPath='/v1/generation/draft';
+    assert.equal((await send('PATCH',draftPath,own,{model:'flux-2',prompt:'Draft fixture',width:768})).statusCode,200);
+    assert.equal((await send('GET',draftPath,own)).json().draft.prompt,'Draft fixture');
+    assert.equal((await send('GET',draftPath,foreign)).json().draft,null);
+    assert.equal((await send('DELETE',draftPath,own)).statusCode,200);
+
     assert.equal((await send('POST',jobPath+'/cancel',foreign,{})).statusCode,404);
     assert.equal((await send('POST',jobPath+'/cancel',own,{})).json().status,'cancelled');
     const retried=await send('POST',jobPath+'/retry',{...own,'idempotency-key':'retry-one'},{lite:true});

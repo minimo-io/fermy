@@ -1,10 +1,23 @@
+import { ImageDraft } from './generation.dto';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { Db } from '../db/db.module';
-import { GenerationService } from './generation.service';
+import { GenerationService, models } from './generation.service';
 import { GalleryUpdate, PromptInput, RetryInput, QueueOrder } from './studio.dto';
 @Injectable()
 export class StudioService {
   constructor(private readonly db:Db,private readonly generation:GenerationService){}
+  async draft(owner:string){
+    const row=(await this.db.query('SELECT draft FROM studio_image_drafts WHERE account_id=$1',[owner])).rows[0];
+    if(!row)return null;
+    if(row.draft.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive',[owner,row.draft.referenceIds]);if(safe.rowCount!==row.draft.referenceIds.length)return null;}
+    return row.draft;
+  }
+  async saveDraft(owner:string,body:ImageDraft){
+    if(!models().some(m=>m.id===body.model&&m.modality==='image'))throw new BadRequestException('Unknown image model');
+    if(body.referenceIds?.length){const safe=await this.db.query('SELECT id FROM studio_assets WHERE account_id=$1 AND id=ANY($2::uuid[]) AND NOT sensitive',[owner,body.referenceIds]);if(safe.rowCount!==body.referenceIds.length)throw new BadRequestException('Draft references unavailable');}
+    await this.db.query('INSERT INTO studio_image_drafts(account_id,draft) VALUES($1,$2) ON CONFLICT(account_id) DO UPDATE SET draft=excluded.draft',[owner,JSON.stringify(body)]);return {saved:true};
+  }
+  async deleteDraft(owner:string){await this.db.query('DELETE FROM studio_image_drafts WHERE account_id=$1',[owner]);return {deleted:true};}
   async references(owner:string,id:string){const row=(await this.db.query("SELECT input FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];if(!row)throw new NotFoundException('Job not found');return [...(row.input.referenceIds??[]),row.input.sourceId,row.input.soundtrackId].filter(Boolean);}
   async gallery(owner:string,unlocked=false){
     return (await this.db.query("SELECT id,model,modality,CASE WHEN sensitive AND NOT $2 THEN '{}'::jsonb ELSE input END AS input,created_at,finished_at,favorite,tags,collection,featured,sensitive,download_count FROM generation_jobs WHERE account_id=$1 AND status='succeeded' AND result IS NOT NULL AND deleted_at IS NULL ORDER BY created_at DESC LIMIT 200",[owner,unlocked])).rows;
@@ -36,11 +49,11 @@ export class StudioService {
     }catch(e){await conn.query('ROLLBACK');throw e;}finally{conn.release();}
   }
   async retry(owner:string,requestId:string|undefined,id:string,body:RetryInput,key?:string){
-    const row=(await this.db.query("SELECT modality,model,input,status FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
+    const row=(await this.db.query("SELECT modality,model,input,status,collection FROM generation_jobs WHERE account_id=$1 AND id=$2 AND deleted_at IS NULL",[owner,id])).rows[0];
     if(!row)throw new NotFoundException('Job not found');
     if(!['failed','cancelled'].includes(row.status))throw new ConflictException('Only failed or cancelled jobs can be retried');
     if(row.modality!=='image'){if(body.lite)throw new BadRequestException('Lite retry is only supported for images');return row.model==='macos-speech'?this.generation.submitSpeech(owner,requestId,row.model,row.input,key):this.generation.submitMedia(owner,requestId,row.modality,row.model,row.input,key);}
-    const input={...row.input};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);}
+    const input={...row.input,collection:row.collection};if(body.lite){input.width=Math.max(256,Math.floor(input.width/32)*16);input.height=Math.max(256,Math.floor(input.height/32)*16);input.steps=Math.min(input.steps,4);}
     return this.generation.submit(owner,requestId,row.model,input,key);
   }
   async dismiss(owner:string,id:string){

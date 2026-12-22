@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 from pathlib import Path
 
 MODELS = {
@@ -23,6 +24,42 @@ MODELS = {
 SUFFIXES = {"image/png": ".png", "image/jpeg": ".jpg", "image/webp": ".webp",
             "audio/wav": ".wav", "audio/mpeg": ".mp3", "audio/flac": ".flac",
             "audio/mp4": ".m4a", "video/mp4": ".mp4", "video/webm": ".webm"}
+
+def write_progress(stage, step=None, total=None):
+    target=os.environ.get("FERMY_PROGRESS_PATH")
+    if not target: return
+    state={"stage":stage}
+    if step is not None and total is not None: state.update(step=step,total=total)
+    path=Path(target)
+    tmp=path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(state))
+    tmp.replace(path)
+
+def run_image_command(args, steps, timeout=540):
+    """Parse only numeric step counters; never retain raw provider output."""
+    env={**os.environ,"HF_HUB_OFFLINE":"1","TRANSFORMERS_OFFLINE":"1"}
+    proc=subprocess.Popen(args,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,env=env)
+    def read():
+        tail=b"";last=-1
+        while True:
+            chunk=os.read(proc.stdout.fileno(),4096)
+            if not chunk: break
+            # tqdm emits carriage returns and may split a counter across chunks.
+            data=tail+chunk
+            for match in re.finditer(rb"(?<![0-9])([0-9]{1,4})\s*/\s*([0-9]{1,4})(?![0-9])",data):
+                step,total=map(int,match.groups())
+                if total==steps and last<step<=total:
+                    last=step;write_progress("denoising",step,total)
+            tail=data[-32:]
+    reader=threading.Thread(target=read,daemon=True);reader.start()
+    try:
+        if proc.wait(timeout=timeout)!=0: raise RuntimeError("Image command failed")
+    except subprocess.TimeoutExpired:
+        proc.kill();proc.wait();raise RuntimeError("Image command timed out")
+    finally:
+        reader.join(timeout=3)
+        proc.stdout.close()
+
 
 def enabled(model):
     return model in {x.strip() for x in os.environ.get("ENABLE_STUDIO_MEDIA", "").split(",")}
@@ -134,8 +171,8 @@ def mflux_references(body, data):
         output=work/"output.png"
         args=[command,"--model",checkpoint,"--base-model","flux2-klein-4b","--prompt="+data["prompt"],"--output",str(output),"--width",str(data["width"]),"--height",str(data["height"]),"--steps",str(data["steps"]),"--seed",str(data["seed"] if data["seed"] is not None else int.from_bytes(os.urandom(4),"big")%2**31)]
         if model.endswith("-edit"): args+=["--image-paths",*paths]
-        else: args+=["--image",paths[0],"--image-strength",str(number(data.get("strength",.75),0,1))]
-        subprocess.run(args,check=True,timeout=540,capture_output=True)
+        else: args+=["--image",paths[0],str(number(data.get("strength",.75),0,1))]
+        run_image_command(args,data["steps"])
         from PIL import Image
         with Image.open(output) as img:
             if img.size!=(data["width"],data["height"]): raise ValueError("Unexpected dimensions")
@@ -197,7 +234,7 @@ def run_image(body):
             if group=="FLUX1" and paths: args+=["--init-img",paths[0],"--strength",str(strength)]
             else:
                 for path in paths: args+=["-r",path]
-        subprocess.run(args,check=True,timeout=540,capture_output=True)
+        run_image_command(args,d["steps"])
         from PIL import Image
         with Image.open(output) as image:
             if image.size!=(d["width"],d["height"]): raise ValueError("Unexpected output dimensions")
