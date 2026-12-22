@@ -1,4 +1,5 @@
 """Private inference runtime. No frontend, users, queues, DB access or billing."""
+import importlib.util
 import base64
 import hmac
 import io
@@ -202,10 +203,12 @@ class Handler(BaseHTTPRequestHandler):
             if name.startswith("ffmpeg-"): ready=bool(shutil.which("ffmpeg"))
             else:
                 value=os.environ.get(var)
-                ready=bool(value and Path(value).exists())
+                ready=bool(value and Path(value).exists() and (Path(value).is_file() and Path(value).stat().st_size>0 or Path(value).is_dir() and any(Path(value).iterdir())))
             command={"mflux-flux2":"mflux-generate-flux2","mflux-flux2-edit":"mflux-generate-flux2-edit","mflux-flux3":"mflux-generate-flux3","mflux-flux3-edit":"mflux-generate-flux3-edit"}.get(name)
             ready=ready and (bool(shutil.which(command)) if command else True)
             if name in MODELS:ready=ready and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
+            requirements=({"flux-2":("torch","diffusers"),"kokoro":("mlx_audio","soundfile"),"qwen3-voice":("mlx_audio","soundfile"),"parakeet":("mlx_audio",),"whisper":("mlx_audio",),"stable-audio":("torch","diffusers","soundfile"),"ltx-video":("torch","diffusers")}).get(name,())
+            ready=ready and all(importlib.util.find_spec(module) is not None for module in requirements)
             configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":approval(name) is not None})
         for name in IMAGE_MODELS:
             if name.startswith("mflux-"):continue

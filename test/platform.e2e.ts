@@ -109,6 +109,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     const audioUsage=(await db.query('SELECT audio_ms,pixel_steps,charge_micros FROM inference_usage WHERE job_id=$1',[spokenId])).rows[0];
     assert.equal(Number(audioUsage.audio_ms),100);assert.equal(Number(audioUsage.pixel_steps),0);assert.equal(Number(audioUsage.charge_micros),0);
     const assets='/v1/generation/assets';
+    const automatic=(await send('GET',assets,own)).json();assert.ok(automatic.some((entry:{source_job_id:string;auto_generated:boolean})=>entry.source_job_id===spokenId&&entry.auto_generated));
     const upload=await send('POST',assets,own,{name:'fixture.wav',mime:'audio/wav',base64:wav.toString('base64')});
     assert.equal(upload.statusCode,201,upload.body);const asset=upload.json().id;
     assert.equal((await send('GET',assets,foreign)).json().length,0);
@@ -163,7 +164,7 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     const ownerId=(await db.query('SELECT id FROM accounts WHERE email=$1',[a.email])).rows[0].id;
     process.env.STUDIO_NOTIFICATION_RECIPIENTS=JSON.stringify({[ownerId]:{telegram:'12345'}});
     process.env.STUDIO_TELEGRAM_TOKEN='123:fixture';
-    assert.equal((await send('PATCH',prefs,own,{telegramNotifications:true})).statusCode,200);
+    assert.equal((await send('PATCH',prefs,own,{telegramNotifications:true,telegramPhotos:true})).json().telegram_photos,true);
     const notifyPath=prefs+'/notifications/telegram/test';
     assert.equal((await send('POST',notifyPath,own,{})).statusCode,202);
     assert.equal((await send('POST',notifyPath,own,{})).statusCode,400);

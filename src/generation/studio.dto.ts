@@ -23,6 +23,7 @@ export class PreferencesInput {
  @ApiPropertyOptional({enum:['system','light','dark']}) @IsOptional() @IsIn(['system','light','dark']) theme?:string;
  @ApiPropertyOptional() @IsOptional() @IsBoolean() notifications?:boolean;
  @ApiPropertyOptional() @IsOptional() @IsBoolean() telegramNotifications?:boolean;
+ @ApiPropertyOptional() @IsOptional() @IsBoolean() telegramPhotos?:boolean;
  @ApiPropertyOptional() @IsOptional() @IsBoolean() emailNotifications?:boolean;
 }
 export class UnlockInput {

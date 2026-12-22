@@ -4,7 +4,7 @@ import io
 from PIL import Image, ImageOps
 
 MAX_BYTES=20*1024*1024
-MAX_PIXELS=20_000_000
+MAX_PIXELS=40_000_000
 
 def convert(body):
     if not isinstance(body,dict) or set(body)!={"base64","mode","quality"}:

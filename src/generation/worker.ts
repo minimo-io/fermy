@@ -77,7 +77,7 @@ export async function dispatchOne(pool:Pool,config:NonNullable<ReturnType<typeof
   const audioMs=result&&'audio_ms' in result?result.audio_ms:0;
   const videoMs=result&&'video_ms' in result?result.video_ms:0;
   await pool.query(`WITH completed AS (
-    UPDATE generation_jobs SET status=CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE $2 END,result=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $3::jsonb END,error=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $4 END,finished_at=now(),compute_ms=$5
+    UPDATE generation_jobs SET status=CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE $2 END,result=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $3::jsonb END,error=CASE WHEN cancel_requested_at IS NOT NULL THEN NULL ELSE $4 END,finished_at=now(),compute_ms=$5,progress_events=progress_events||jsonb_build_array(jsonb_build_object('at',now(),'state',jsonb_build_object('stage',CASE WHEN cancel_requested_at IS NOT NULL THEN 'cancelled' ELSE $2 END)))
     WHERE id=$1 AND status='running' RETURNING *
   ), auto_media AS (
     INSERT INTO studio_assets(account_id,name,mime,content,source_job_id,sensitive,auto_generated)
