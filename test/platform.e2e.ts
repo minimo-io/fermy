@@ -174,6 +174,12 @@ test('platform: accounts, sessions, API keys, tenant isolation, metering, limits
     try{assert.equal(await dispatchNotification(db),true);}finally{global.fetch=oldFetch;}
     assert.equal(notified,true);
     assert.equal((await send('GET',prefs+'/notifications',own)).json()[0].status,'sent');
+    // A fixture completed before notifications were enabled; exercise photo delivery without real external requests.
+    await db.query('UPDATE generation_jobs SET sensitive=false WHERE id=$1 AND account_id=$2',[id,ownerId]);
+    await db.query("INSERT INTO studio_notifications(account_id,job_id,channel,kind) VALUES($1,$2,'telegram','generation')",[ownerId,id]);
+    let photo=false;global.fetch=async(url,init)=>{photo=String(url).endsWith('/sendPhoto')&&init?.body instanceof FormData&&init.body.get('photo') instanceof Blob;return new Response('{}',{status:200});};
+    try{assert.equal(await dispatchNotification(db),true);}finally{global.fetch=oldFetch;}
+    assert.equal(photo,true);
     const notifyJob=await send('POST','/v1/generation/image/flux-2',own,{prompt:'Notification trigger fixture'});
     assert.equal(notifyJob.statusCode,202,notifyJob.body);
     assert.equal((await send('POST','/v1/generation/jobs/'+notifyJob.json().id+'/cancel',own,{})).statusCode,200);

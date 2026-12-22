@@ -107,7 +107,7 @@ def infer_mflux(data):
             buf = io.BytesIO()
             image.convert("RGB").save(buf, "PNG")
         encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-        if len(encoded) > 7_500_000:
+        if len(encoded) > 20*1024*1024*4//3+4:
             raise RuntimeError("Output too large")
         return {"png_base64": encoded}
 
@@ -137,7 +137,7 @@ def infer(data):
     buffer = io.BytesIO()
     output.save(buffer, format="PNG")
     encoded = base64.b64encode(buffer.getvalue()).decode("ascii")
-    if len(encoded) > 7_500_000:
+    if len(encoded) > 20*1024*1024*4//3+4:
         raise RuntimeError("Output too large")
     return {"png_base64": encoded}
 
@@ -194,6 +194,19 @@ class Handler(BaseHTTPRequestHandler):
             except (OSError,ValueError): state={"stage":"running"}
         return self.respond(200,state)
 
+    @staticmethod
+    def checkpoint_bytes(value):
+        if not value:return 0
+        try:
+            path=Path(value)
+            if path.is_file():return path.stat().st_size
+            total=0
+            for index,item in enumerate(path.rglob("*")):
+                if index>=4096:break
+                if item.is_file():total+=item.stat().st_size
+            return total
+        except OSError:return 0
+
     def do_GET(self):
         if self.path != "/management/status": return self.job_route()
         if not self.authorized(): return self.respond(401,{"error":"unauthorized"})
@@ -209,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             if name in MODELS:ready=ready and bool(shutil.which("ffmpeg")) and bool(shutil.which("ffprobe"))
             requirements=({"flux-2":("torch","diffusers"),"kokoro":("mlx_audio","soundfile"),"qwen3-voice":("mlx_audio","soundfile"),"parakeet":("mlx_audio",),"whisper":("mlx_audio",),"stable-audio":("torch","diffusers","soundfile"),"ltx-video":("torch","diffusers")}).get(name,())
             ready=ready and all(importlib.util.find_spec(module) is not None for module in requirements)
-            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":approval(name) is not None})
+            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":approval(name) is not None,"bytes":self.checkpoint_bytes(os.environ.get(var)) if ready and not name.startswith("ffmpeg-") else 0})
         for name in IMAGE_MODELS:
             if name.startswith("mflux-"):continue
             group=name.removesuffix("-edit").upper().replace("-","_")
@@ -217,7 +230,7 @@ class Handler(BaseHTTPRequestHandler):
             if group=="MOSS_IMAGE":keys+=["TOKENIZER"]+(["VISION"] if name.endswith("-edit") else [])
             ready=all(Path(os.environ["STUDIO_SD_"+group+"_"+key]).is_file() if os.environ.get("STUDIO_SD_"+group+"_"+key) else False for key in keys)
             ready=ready and bool(shutil.which("sd-cli"))
-            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":False})
+            configured.append({"id":name,"local_checkpoint":ready,"ready":ready,"managed":False,"bytes":sum(self.checkpoint_bytes(os.environ.get("STUDIO_SD_"+group+"_"+key)) for key in keys) if ready else 0})
         configured.append({"id":"macos-speech","local_checkpoint":bool(shutil.which("say")),"ready":bool(shutil.which("say") and shutil.which("ffmpeg")),"managed":False})
         usage=shutil.disk_usage(os.environ.get("TMPDIR",tempfile.gettempdir()))
         with ACTIVE_LOCK: active=len(ACTIVE)
